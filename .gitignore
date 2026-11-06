@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.data/
+out/
+*.tsbuildinfo
+
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+whatsapp-service/node_modules/
+whatsapp-service/data/
+*.log

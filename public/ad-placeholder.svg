@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" role="img" aria-label="Advertisement media placeholder">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff7ed"/>
+      <stop offset="1" stop-color="#f4f4f5"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#bg)"/>
+  <rect x="188" y="206" width="264" height="196" rx="24" fill="#ffffff" stroke="#e4e4e7" stroke-width="4"/>
+  <path d="M240 356l62-70 48 52 34-38 56 56z" fill="#fdba74"/>
+  <circle cx="292" cy="276" r="22" fill="#fb923c"/>
+  <rect x="236" y="428" width="168" height="16" rx="8" fill="#e4e4e7"/>
+  <rect x="268" y="458" width="104" height="12" rx="6" fill="#f4f4f5"/>
+  <text x="320" y="530" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" fill="#a1a1aa">Quick Ads</text>
+</svg>
