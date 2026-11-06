@@ -122,8 +122,33 @@ export type Recipient = {
   whatsappId: string | null;
   category: string;
   consentStatus: ConsentStatus;
+  source?: string;
+  subscribedAt?: string | null;
+  lastSentAt?: string | null;
   lastInteractionAt: string | null;
   createdAt: string;
+};
+
+export type RecipientPagination = {
+  page: number;
+  pageSize: number;
+  total: number;
+  pages: number;
+};
+
+export type RecipientCounts = {
+  total: number;
+  subscribed: number;
+  pending: number;
+  unsubscribed: number;
+};
+
+export type OperatorConnection = WhatsAppConnection & {
+  qrUrl: string | null;
+  pairingCode: string | null;
+  pairingPhone: string | null;
+  pairingExpiresAt: string | null;
+  registered: boolean;
 };
 
 export type WhatsAppGroup = {

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Camera, MapPin, Phone, Mail } from 'lucide-react';
 import { z } from 'zod';
-import { Avatar, Button, Card, CardBody, Input, Textarea } from '@heroui/react';
+import { Button, Card, CardBody, Input, Textarea } from '@heroui/react';
 import { Panel } from '@/components/ui';
 import { useStore } from '@/lib/store';
 import type { Profile as ProfileType } from '@/lib/types';
@@ -95,7 +95,15 @@ export default function Profile() {
         </div>
         <CardBody className="flex flex-col gap-4 px-6 pb-6 md:flex-row md:items-end">
           <label className="relative -mt-14 w-fit cursor-pointer">
-            <Avatar src={form.avatar || undefined} name={form.name} className="h-24 w-24 border-4 border-background bg-orange-50" radius="lg" />
+            <span className="block h-28 w-28 overflow-hidden rounded-large border-4 border-background bg-orange-50">
+              {form.avatar ? (
+                <img src={form.avatar} alt={form.name} className="h-full w-full object-cover object-top" />
+              ) : (
+                <span className="grid h-full w-full place-items-center bg-orange-50 text-2xl font-semibold text-orange-300">
+                  {(form.name || '?').slice(0, 1).toUpperCase()}
+                </span>
+              )}
+            </span>
             <span className="absolute bottom-1 right-1 grid h-7 w-7 place-items-center rounded-medium bg-primary text-white">{uploading ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Camera className="h-3.5 w-3.5" />}</span>
             <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={uploading} onChange={(event) => void uploadAvatar(event)} />
           </label>

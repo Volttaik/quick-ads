@@ -20,7 +20,7 @@ function Nav() {
 
 function Hero() {
   return (
-    <section className="relative overflow-hidden border-b border-default-200 bg-gradient-to-b from-orange-50/80 to-background">
+    <section className="relative overflow-hidden border-b border-default-200 bg-gradient-to-b from-orange-50/80 to-background dark:bg-none dark:bg-black">
       <div className="mx-auto grid max-w-7xl items-end gap-8 px-6 pt-16 md:grid-cols-2 md:pt-20">
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} className="pb-16 md:pb-28">
           <h1 className="text-4xl font-semibold leading-[1.05] tracking-tight text-foreground md:text-6xl">Welcome to Quick Ads.</h1>
@@ -31,7 +31,7 @@ function Hero() {
           </div>
         </motion.div>
         <motion.div initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.15 }} className="relative flex justify-center">
-          <div className="absolute bottom-0 h-[70%] w-[80%] rounded-t-full bg-gradient-to-t from-orange-200/70 to-orange-100/0" />
+          <div className="absolute bottom-0 h-[70%] w-[80%] rounded-t-full bg-gradient-to-t from-orange-200/70 to-orange-100/0 dark:hidden" />
           <img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/u5QtZVY3sGffBcnFG3LWLa/img_U9JzLwVR9t3BF0fd.jpg" alt="Quick Ads character waving welcome" className="character relative h-[420px] w-auto md:h-[560px]" />
         </motion.div>
       </div>

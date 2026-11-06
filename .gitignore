@@ -12,3 +12,9 @@ out/
 whatsapp-service/node_modules/
 whatsapp-service/data/
 *.log
+
+# Deployment env export (contains real secrets)
+env.txt
+
+# Secret-bearing environment exports and copies
+whatsapp-service/env*.txt

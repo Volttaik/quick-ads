@@ -15,7 +15,7 @@ Browser
         ├── Resend (transactional email)
         └── HMAC-signed internal API
               └── WhatsApp Ad Service (Node.js + Baileys, Railway)
-                    ├── QR / persistent linked-device session
+                    ├── QR or phone-pairing linked-device session
                     ├── queue, retries, rate limiting, delivery receipts
                     └── WhatsApp recipients, groups and Status
 ```
@@ -70,9 +70,11 @@ npm start
 ```
 
 Set `WHATSAPP_SERVICE_URL` and `WHATSAPP_SERVICE_SECRET` in the main app too.
-Then open **Ad Service → Connection** and scan the QR code from
-WhatsApp → Linked devices. The QR is fetched from the service and rendered
-server-side, so it never exposes the Baileys credentials to the browser.
+Then sign in as the operator and open **`/app/operator`** (never linked from
+the customer dashboard). Scan the QR code from WhatsApp → Linked devices, or
+request a pairing code and enter it under **Link with phone number**. The
+credentials stay on the Railway volume; the console only shows the QR or
+pairing code to an allowlisted operator.
 
 ## Environment variables
 
@@ -86,6 +88,7 @@ Main application — see [`.env.example`](./.env.example):
 | `R2_PUBLIC_URL` | Optional public media domain |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Transactional email |
 | `NEXT_PUBLIC_SUPPORT_EMAIL` | Support address on the Help page |
+| `QUICK_ADS_OPERATOR_EMAILS` | Comma-separated operator accounts for `/app/operator` |
 | `WHATSAPP_SERVICE_URL` | Railway service base URL |
 | `WHATSAPP_SERVICE_SECRET` | Shared HMAC secret (24+ chars) |
 
@@ -106,7 +109,8 @@ WhatsApp service — see [`whatsapp-service/.env.example`](./whatsapp-service/.e
 1. Import the repository and set the project root to `quick-ads`.
 2. Build command: `npm run build`. Output is detected automatically.
 3. Add every variable from `.env.example` as a Production/Preview environment
-   variable. `WHATSAPP_SERVICE_SECRET` and `WHATSAPP_SERVICE_URL` are server-only.
+   variable. `WHATSAPP_SERVICE_SECRET`, `WHATSAPP_SERVICE_URL` and
+   `QUICK_ADS_OPERATOR_EMAILS` are server-only.
 4. Run `npm run db:migrate` against the Turso database once before the first
    deploy (or from CI). The app also applies pending migrations on first use.
 5. Configure a CORS rule on the R2 bucket allowing `PUT` from the Vercel domain
@@ -123,7 +127,8 @@ WhatsApp service — see [`whatsapp-service/.env.example`](./whatsapp-service/.e
    the optional processing variables. Railway injects `PORT`.
 4. Health check path `/health` is configured in `railway.json`. Copy the public
    domain into `WHATSAPP_SERVICE_URL` on Vercel.
-5. Deploy, then scan the QR code once from the dashboard's Ad Service section.
+5. Deploy, then sign in as the operator, open `/app/operator`, and scan the QR
+   code or use a pairing code once.
 
 ## Internal API contract
 
@@ -137,6 +142,8 @@ Signatures cover `timestamp.METHOD.path.rawBody`.
 | `POST /api/internal/distribution` | service → app | `processing`, `sent`, `delivered`, `failed`, `skipped` events |
 | `PATCH /api/internal/groups/:id` | service → app | Group join result, membership and restrictions |
 | `GET /connection` | app → service | Connection status and QR |
+| `POST /connection/pairing-code` | app → service | Request a phone pairing code |
+| `POST /connection/restart` | app → service | Regenerate QR or clear the saved session |
 | `POST /campaigns/start` | app → service | Start distribution |
 | `POST /campaigns/:id/pause` | app → service | Pause |
 | `POST /campaigns/:id/resume` | app → service | Resume |
@@ -157,8 +164,13 @@ cd whatsapp-service && npm run check
 ```
 
 Manual end-to-end checklist: register → create advertisement → upload media →
-publish → add consented recipient/approved group → create campaign → start →
-watch status in Ad Service → verify delivered/failed counts in the dashboard.
+publish → add consented recipient (or import an authorized list) / approved
+group → create campaign → start → watch status in Ad Service → verify
+delivered/failed counts in the dashboard.
+
+The contact directory supports search, consent filtering, pagination, CSV-style
+import with duplicate detection, unsubscribe and removal. Imported rows without
+explicit consent are stored as pending and can never be messaged.
 
 ## Operational notes
 

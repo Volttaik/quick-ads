@@ -40,13 +40,17 @@ export function StatusChip({ status }: { status: AdStatus }) {
   return <Chip size="sm" variant="flat" color={statusColor[status]} className="capitalize">{status}</Chip>;
 }
 
-export function Thumb({ ad, className }: { ad: Ad; className?: string }) {
+export function Thumb({ ad, className, fit = 'cover' }: { ad: Ad; className?: string; fit?: 'cover' | 'contain' }) {
   return (
     <div className={cn('relative flex items-end justify-center overflow-hidden bg-gradient-to-b from-orange-50 to-default-100', className)}>
       {ad.mediaUrl && ad.mediaType === 'video' ? (
-        <video src={ad.mediaUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+        <video src={ad.mediaUrl} muted playsInline preload="metadata" className={cn('h-full w-full', fit === 'contain' ? 'object-contain' : 'object-cover')} />
       ) : (
-        <img src={ad.thumbnail} alt={ad.title} className={cn(ad.mediaUrl ? 'h-full w-full object-cover' : 'character h-[92%] w-auto')} />
+        <img
+          src={ad.thumbnail}
+          alt={ad.title}
+          className={cn(ad.mediaUrl ? cn('h-full w-full', fit === 'contain' ? 'object-contain' : 'object-cover') : 'character h-[92%] w-auto')}
+        />
       )}
       {ad.mediaType === 'video' && <span className="absolute left-2.5 top-2.5 grid h-7 w-7 place-items-center rounded-full bg-foreground/80 text-background"><Play className="h-3 w-3 fill-current" /></span>}
     </div>

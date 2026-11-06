@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Search, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, Card, CardBody, Input, Modal, ModalBody, ModalContent, ModalFooter, Tab, Tabs } from '@heroui/react';
+import { Button, Card, CardBody, Chip, Input, Modal, ModalBody, ModalContent, ModalFooter, Tab, Tabs } from '@heroui/react';
 import { PageHeader, Stars, Thumb } from '@/components/ui';
 import { CATEGORIES } from '@/lib/constants';
 import type { Ad } from '@/lib/types';
@@ -23,6 +23,8 @@ export default function Explore() {
   const list = exploreAds
     .filter((ad) => category === 'All' || ad.category === category)
     .filter((ad) => ad.title.toLowerCase().includes(query.toLowerCase()) || ad.description.toLowerCase().includes(query.toLowerCase()));
+
+  const contactNumber = (ad: Ad) => (ad.whatsapp || ad.contactPhone || '').replace(/[^\d+]/g, '');
 
   const contact = (ad: Ad) => {
     if (ad.whatsapp || ad.contactPhone) {
@@ -48,11 +50,27 @@ export default function Explore() {
         </Tabs>
       </div>
       {loading ? <p className="py-20 text-center text-default-500">Loading ads…</p> : list.length === 0 ? <p className="py-20 text-center text-default-500">No ads match that search.</p> : (
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {list.map((ad) => (
-            <Card key={ad.id} isPressable onPress={() => setOpen(ad)} shadow="none" className="border border-default-200 transition-shadow hover:shadow-medium">
-              <Thumb ad={ad} className="aspect-square w-full" />
-              <CardBody className="gap-0.5 p-3 text-left"><p className="truncate text-sm font-medium">{ad.title}</p><p className="text-sm text-default-500">{naira(ad.price)}</p></CardBody>
+            <Card key={ad.id} isPressable onPress={() => setOpen(ad)} shadow="none" className="flex h-full flex-col border border-default-200 text-left transition-shadow hover:shadow-medium">
+              <Thumb ad={ad} fit="contain" className="aspect-[4/3] w-full shrink-0" />
+              <CardBody className="flex flex-1 flex-col gap-2 p-4 text-left">
+                <div className="flex items-center justify-between gap-2">
+                  <Chip size="sm" variant="flat" className="max-w-[60%] truncate">{ad.category}</Chip>
+                  <span className="shrink-0 text-sm font-semibold">{naira(ad.price)}</span>
+                </div>
+                <p className="line-clamp-2 text-sm font-semibold leading-snug">{ad.title}</p>
+                <p className="line-clamp-2 text-xs text-default-500">{ad.description || 'No description provided.'}</p>
+                <div className="mt-auto flex items-end justify-between gap-2 border-t border-default-100 pt-2 text-xs text-default-500">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-default-600">{ad.advertiserName || 'Quick Ads advertiser'}</p>
+                    {contactNumber(ad) && (
+                      <p className="mt-0.5 flex items-center gap-1 truncate"><MessageCircle className="h-3 w-3 shrink-0" />{contactNumber(ad)}</p>
+                    )}
+                  </div>
+                  {ad.rating > 0 && <span className="shrink-0">{ad.rating.toFixed(1)} ★</span>}
+                </div>
+              </CardBody>
             </Card>
           ))}
         </div>
@@ -67,6 +85,9 @@ export default function Explore() {
             <p className="text-sm text-default-600">{open.description}</p>
             <p className="text-xl font-semibold">{naira(open.price)}</p>
             {open.advertiserName && <p className="text-sm text-default-500">By {open.advertiserName}</p>}
+            {(open.whatsapp || open.contactPhone) && (
+              <p className="flex items-center gap-1 text-sm text-default-500"><MessageCircle className="h-4 w-4" />{contactNumber(open)}</p>
+            )}
           </ModalBody>
           <ModalFooter><Button fullWidth color="success" className="font-medium text-white" startContent={<MessageCircle className="h-4 w-4" />} onPress={() => contact(open)}>{open.cta || 'Chat on WhatsApp'}</Button></ModalFooter>
         </>}</ModalContent>

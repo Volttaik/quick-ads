@@ -13,7 +13,6 @@ export default function Dashboard() {
   const { profile, ads, reviews, notifications, stats, loading } = useStore();
   const active = ads.filter((ad) => ad.status === 'active');
   const chart = (stats?.activity || []).map((point) => ({ day: point.day, views: point.attempts, clicks: point.successful }));
-  const connection = stats?.connection;
 
   return (
     <div className="relative isolate flex flex-col gap-6 [&>*:not(img)]:relative">
@@ -26,7 +25,7 @@ export default function Dashboard() {
           <StatCard icon={<Megaphone />} label="Published ads" value={String(stats?.publishedAds ?? 0)} />
           <StatCard icon={<Send />} label="Successful sends" value={compact(stats?.successfulSends ?? 0)} />
           <StatCard icon={<AlertTriangle />} label="Failed sends" value={compact(stats?.failedSends ?? 0)} />
-          <StatCard icon={<Radio />} label="Ad Service" value={connection?.status === 'connected' ? 'Connected' : connection?.status === 'unavailable' ? 'Not configured' : 'Offline'} />
+          <StatCard icon={<Radio />} label="Active campaigns" value={String(stats?.activeCampaigns ?? 0)} />
         </div>
       </FadeIn>
 
