@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -25,6 +25,7 @@ export class ConnectionManager {
     this.reconnectTimer = null;
     this.stopping = false;
     this.connecting = false;
+    this.pairing = null;
     this.deliveryListeners = new Set();
   }
 
@@ -48,9 +49,71 @@ export class ConnectionManager {
       status: this.status,
       phoneNumber: this.phoneNumber,
       qr: this.qr,
+      pairingCode: this.pairing?.code || null,
+      pairingPhone: this.pairing?.phone || null,
+      pairingExpiresAt: this.pairing?.expiresAt || null,
+      registered: Boolean(this.socket?.authState?.creds?.registered),
       lastConnectedAt: this.lastConnectedAt,
       lastError: this.lastError,
     };
+  }
+
+  /**
+   * Requests a linked-device pairing code for an international phone number.
+   * The code is short lived and only valid while the socket is unregistered.
+   */
+  async requestPairingCode(phoneNumber) {
+    const digits = String(phoneNumber || '').replace(/\D/g, '');
+    if (digits.length < 8 || digits.length > 15) {
+      throw new Error('Enter the WhatsApp number in international format, including the country code.');
+    }
+    if (this.isConnected()) throw new Error('WhatsApp is already connected.');
+    if (!this.socket) throw new Error('The WhatsApp socket is still starting. Try again in a moment.');
+    if (this.socket.authState?.creds?.registered) {
+      throw new Error('This session is already paired. Sign out of the linked device before pairing again.');
+    }
+
+    const code = await this.socket.requestPairingCode(digits);
+    this.pairing = {
+      phone: digits,
+      code,
+      requestedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    this.status = 'connecting';
+    this.lastError = '';
+    logger.info({ phone: digits }, 'WhatsApp pairing code requested');
+    return this.snapshot();
+  }
+
+  /**
+   * Recreates the socket so an expired QR code is regenerated. Passing
+   * clearSession removes the stored credentials first, which is required when
+   * the linked device was removed from WhatsApp.
+   */
+  async restart({ clearSession = false } = {}) {
+    this.stopping = false;
+    this.reconnectAttempts = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    try {
+      this.socket?.end(undefined);
+    } catch {
+      // The socket may already be closed.
+    }
+    this.socket = null;
+    this.qr = null;
+    this.pairing = null;
+    this.status = 'connecting';
+    this.lastError = '';
+    if (clearSession) {
+      await rm(config.authDir, { recursive: true, force: true });
+    }
+    await mkdir(config.authDir, { recursive: true });
+    await this.connect();
+    return this.snapshot();
   }
 
   isConnected() {
@@ -130,6 +193,7 @@ export class ConnectionManager {
     if (update.connection === 'open') {
       this.status = 'connected';
       this.qr = null;
+      this.pairing = null;
       this.lastError = '';
       this.reconnectAttempts = 0;
       this.lastConnectedAt = new Date().toISOString();
@@ -145,6 +209,7 @@ export class ConnectionManager {
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       this.status = loggedOut ? 'disconnected' : 'connecting';
       this.qr = null;
+      this.pairing = null;
       this.phoneNumber = '';
       this.lastError = update.lastDisconnect?.error
         ? errorMessage(update.lastDisconnect.error)

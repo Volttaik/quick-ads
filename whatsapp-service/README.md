@@ -26,8 +26,9 @@ npm start
 
 Health check: `GET /health`.
 
-Open the Ad Service page in Quick Ads and scan the QR code from
-WhatsApp → Linked devices.
+Sign in to Quick Ads as the operator and open `/app/operator` (restricted to
+`QUICK_ADS_OPERATOR_EMAILS`). Scan the QR code from WhatsApp → Linked devices,
+or request a pairing code and enter it under **Link with phone number**.
 
 ## Environment
 
@@ -55,6 +56,8 @@ session per service.
 
 ## Behavior
 
+- Two linked-device methods over the same Baileys socket: QR and phone pairing
+  code. Credentials persist in `WHATSAPP_DATA_DIR` and reconnect automatically.
 - Queue-based distribution with controlled concurrency, retries, exponential
   backoff, rate limiting, and duplicate-send prevention.
 - Campaigns can be started, paused, resumed, cancelled, and recovered after a

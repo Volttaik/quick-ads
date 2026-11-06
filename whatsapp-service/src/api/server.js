@@ -77,6 +77,23 @@ export function createApiServer({ connection, runner }) {
         return;
       }
 
+      if (method === 'POST' && path === '/connection/pairing-code') {
+        const input = parseJson(body);
+        const phoneNumber = requireString(input.phoneNumber, 'phoneNumber');
+        try {
+          jsonResponse(response, 200, await connection.requestPairingCode(phoneNumber));
+        } catch (error) {
+          throw new HttpError(409, errorMessage(error));
+        }
+        return;
+      }
+
+      if (method === 'POST' && path === '/connection/restart') {
+        const input = parseJson(body);
+        jsonResponse(response, 200, await connection.restart({ clearSession: input.clearSession === true }));
+        return;
+      }
+
       if (method === 'POST' && path === '/campaigns/start') {
         const input = parseJson(body);
         const campaignId = requireString(input.campaignId, 'campaignId');
