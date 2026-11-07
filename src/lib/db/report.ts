@@ -8,8 +8,7 @@ import {
   listCampaignEvents,
   utcDayStart,
 } from '@/lib/db/campaigns';
-import { lagosDayStart } from '@/lib/db/eligibility';
-import { getWhatsAppSettings } from '@/lib/db/whatsapp-settings';
+import { countEligibleRecipients } from '@/lib/db/eligibility';
 import type {
   AdCampaign,
   CampaignDay,
@@ -197,50 +196,9 @@ export async function getCampaignReport(input: {
     [input.advertisementId],
   );
 
-  // "Eligible now" uses the same persisted delivery history and the same
-  // Lagos-day / rolling-seven-day frequency limits as the bot. It is a live
-  // count, not the campaign target, so a customer can see whether the next
-  // batch has anywhere legitimate to go.
-  const settings = await getWhatsAppSettings();
-  const weekCutoff = new Date(Date.now() - 7 * 86_400_000).toISOString();
-  const todayCutoff = lagosDayStart().toISOString();
-  const eligibleRow = await one<{ total: number }>(
-    `SELECT COUNT(*) AS total
-       FROM whatsapp_audience w
-      WHERE w.consent_status = 'subscribed'
-        AND w.approval_status = 'approved'
-        AND NOT EXISTS (
-          SELECT 1 FROM advertisement_distributions d
-           WHERE d.advertisement_id = ?
-             AND d.destination_type = 'recipient'
-             AND d.status IN ${SUCCESS}
-             AND (d.recipient_id = w.id OR (d.recipient_id IS NULL AND d.destination_address = w.phone))
-        )
-        AND (
-          ? <= 0 OR (
-            SELECT COUNT(*) FROM advertisement_distributions today
-             WHERE today.destination_type = 'recipient'
-               AND today.status IN ${SUCCESS}
-               AND today.sent_at >= ?
-               AND (today.recipient_id = w.id OR (today.recipient_id IS NULL AND today.destination_address = w.phone))
-          ) < ?
-        )
-        AND (
-          SELECT COUNT(*) FROM advertisement_distributions week
-           WHERE week.destination_type = 'recipient'
-             AND week.status IN ${SUCCESS}
-             AND week.sent_at >= ?
-             AND (week.recipient_id = w.id OR (week.recipient_id IS NULL AND week.destination_address = w.phone))
-        ) < ?`,
-    [
-      input.advertisementId,
-      settings.dailyAdLimit,
-      todayCutoff,
-      settings.dailyAdLimit,
-      weekCutoff,
-      settings.weeklyAdLimit,
-    ],
-  );
+  // "Eligible now" uses the same persisted delivery history and frequency
+  // gate as the bot. It is a live count, not the campaign target.
+  const eligibleRemaining = await countEligibleRecipients(input.advertisementId);
 
   const target = number(order.target_reach);
   const reached = number(reachedRow?.total);
@@ -433,7 +391,7 @@ export async function getCampaignReport(input: {
     // Zero means no verifiable Status view was observed, which is different
     // from claiming that nobody viewed the Status post.
     statusViews: statusViews > 0 ? statusViews : null,
-    eligibleRemaining: number(eligibleRow?.total),
+    eligibleRemaining,
     nextBatchAt:
       order.submission_status === 'pending' &&
       order.available_at &&

@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { all, one } from '@/lib/db/client';
+import { countEligibleRecipients } from '@/lib/db/eligibility';
 
 const SUCCESS = "('sent', 'delivered', 'read')";
 
@@ -23,11 +24,38 @@ type DeliveryCountsRow = {
   failed: number;
   individual_today: number;
   individual_week: number;
+  status_sent: number;
+  views: number;
+  clicks: number;
 };
+
+type CampaignPackageRow = {
+  package_code: string | null;
+  package_name: string | null;
+  campaigns: number;
+  active: number;
+  completed: number;
+  expired: number;
+  target: number;
+  reached: number;
+  sent: number;
+  delivered: number;
+  read_count: number;
+};
+
+type DailyRow = {
+  day: string;
+  sent: number;
+  delivered: number;
+  read_count: number;
+};
+
+type ClickDayRow = { day: string; clicks: number };
 
 type GroupCountsRow = {
   total: number;
   active: number;
+  authorized: number;
   group_posts: number;
   last_posted_at: string | null;
 };
@@ -52,9 +80,22 @@ export async function getRecipientIntelligence() {
   const today = new Date(now);
   today.setUTCHours(0, 0, 0, 0);
   const todayIso = today.toISOString();
+  const fortnightAgo = new Date(now.getTime() - 14 * 86_400_000).toISOString();
 
-  const [audience, deliveries, groups, conversations, stateRows, interestRows, recentRecipients, recentGroupPosts] =
-    await Promise.all([
+  const [
+    audience,
+    deliveries,
+    groups,
+    conversations,
+    stateRows,
+    interestRows,
+    recentRecipients,
+    recentGroupPosts,
+    eligible,
+    campaignPackages,
+    dailyRows,
+    clickRows,
+  ] = await Promise.all([
       one<AudienceCountsRow>(
         `SELECT COUNT(*) AS total,
                 COALESCE(SUM(CASE WHEN consent_status = 'subscribed' THEN 1 ELSE 0 END), 0) AS subscribed,
@@ -75,13 +116,17 @@ export async function getRecipientIntelligence() {
            COALESCE(SUM(CASE WHEN destination_type = 'recipient' AND read_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS read_count,
            COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
            COALESCE(SUM(CASE WHEN destination_type = 'recipient' AND sent_at >= ? THEN 1 ELSE 0 END), 0) AS individual_today,
-           COALESCE(SUM(CASE WHEN destination_type = 'recipient' AND sent_at >= ? THEN 1 ELSE 0 END), 0) AS individual_week
+           COALESCE(SUM(CASE WHEN destination_type = 'recipient' AND sent_at >= ? THEN 1 ELSE 0 END), 0) AS individual_week,
+           COALESCE(SUM(CASE WHEN destination_type = 'status' AND status IN ${SUCCESS} THEN 1 ELSE 0 END), 0) AS status_sent,
+           COALESCE(SUM(CASE WHEN destination_type = 'status' AND viewed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS views,
+           (SELECT COUNT(*) FROM advertisement_clicks) AS clicks
          FROM advertisement_distributions`,
         [todayIso, weekAgo],
       ),
       one<GroupCountsRow>(
         `SELECT COUNT(*) AS total,
                 COALESCE(SUM(CASE WHEN status = 'joined' AND authorized = 1 AND approval_status = 'approved' THEN 1 ELSE 0 END), 0) AS active,
+                COALESCE(SUM(CASE WHEN status = 'joined' AND authorized = 1 AND approval_status = 'approved' AND allows_promotions = 1 THEN 1 ELSE 0 END), 0) AS authorized,
                 (SELECT COUNT(*) FROM advertisement_distributions
                   WHERE destination_type = 'group' AND status IN ${SUCCESS}) AS group_posts,
                 (SELECT MAX(sent_at) FROM advertisement_distributions
@@ -135,6 +180,54 @@ export async function getRecipientIntelligence() {
           ORDER BY d.sent_at DESC
           LIMIT 8`,
       ),
+      countEligibleRecipients(),
+      all<CampaignPackageRow>(
+        `SELECT o.package_code, o.package_name,
+                COUNT(*) AS campaigns,
+                COALESCE(SUM(CASE WHEN o.campaign_status = 'active' THEN 1 ELSE 0 END), 0) AS active,
+                COALESCE(SUM(CASE WHEN o.campaign_status = 'completed' THEN 1 ELSE 0 END), 0) AS completed,
+                COALESCE(SUM(CASE WHEN o.campaign_status = 'expired' THEN 1 ELSE 0 END), 0) AS expired,
+                COALESCE(SUM(o.target_reach), 0) AS target,
+                COALESCE(SUM((SELECT COUNT(DISTINCT d.destination_address)
+                  FROM advertisement_distributions d
+                 WHERE d.advertisement_id = o.advertisement_id
+                   AND d.destination_type = 'recipient'
+                   AND d.status IN ${SUCCESS})), 0) AS reached,
+                COALESCE(SUM((SELECT COUNT(*)
+                  FROM advertisement_distributions d
+                 WHERE d.advertisement_id = o.advertisement_id
+                   AND d.destination_type = 'recipient'
+                   AND d.status IN ${SUCCESS})), 0) AS sent,
+                COALESCE(SUM((SELECT COUNT(*)
+                  FROM advertisement_distributions d
+                 WHERE d.advertisement_id = o.advertisement_id
+                   AND d.destination_type = 'recipient'
+                   AND d.delivered_at IS NOT NULL)), 0) AS delivered,
+                COALESCE(SUM((SELECT COUNT(*)
+                  FROM advertisement_distributions d
+                 WHERE d.advertisement_id = o.advertisement_id
+                   AND d.destination_type = 'recipient'
+                   AND d.read_at IS NOT NULL)), 0) AS read_count
+           FROM advertisement_orders o
+          WHERE o.status = 'successful'
+          GROUP BY o.package_code, o.package_name
+          ORDER BY target DESC`,
+      ),
+      all<DailyRow>(
+        `SELECT substr(sent_at, 1, 10) AS day, COUNT(*) AS sent,
+                COALESCE(SUM(CASE WHEN delivered_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS delivered,
+                COALESCE(SUM(CASE WHEN read_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS read_count
+           FROM advertisement_distributions
+          WHERE destination_type = 'recipient' AND status IN ${SUCCESS} AND sent_at >= ?
+          GROUP BY day ORDER BY day`,
+        [fortnightAgo],
+      ),
+      all<ClickDayRow>(
+        `SELECT clicked_on AS day, COUNT(*) AS clicks
+           FROM advertisement_clicks WHERE clicked_on >= ?
+          GROUP BY day ORDER BY day`,
+        [fortnightAgo.slice(0, 10)],
+      ),
     ]);
 
   const interestCounts = new Map<string, number>();
@@ -150,6 +243,21 @@ export async function getRecipientIntelligence() {
     }
   }
 
+  const clickByDay = new Map(clickRows.map((row) => [row.day, count(row.clicks)]));
+  const packages = campaignPackages.map((row) => ({
+    code: row.package_code || 'legacy',
+    name: row.package_name || 'Legacy campaign',
+    campaigns: count(row.campaigns),
+    active: count(row.active),
+    completed: count(row.completed),
+    expired: count(row.expired),
+    target: count(row.target),
+    reached: count(row.reached),
+    sent: count(row.sent),
+    delivered: count(row.delivered),
+    read: count(row.read_count),
+  }));
+
   return {
     counts: {
       totalRecipients: count(audience?.total),
@@ -160,6 +268,7 @@ export async function getRecipientIntelligence() {
       active7d: count(audience?.active_7d),
       new7d: count(audience?.new_7d),
       stopped: count(audience?.stopped),
+      eligible: count(eligible),
     },
     deliveries: {
       individualSent: count(deliveries?.individual_sent),
@@ -168,10 +277,28 @@ export async function getRecipientIntelligence() {
       delivered: count(deliveries?.delivered),
       read: count(deliveries?.read_count),
       failed: count(deliveries?.failed),
+      statusSent: count(deliveries?.status_sent),
+      views: count(deliveries?.views),
+      clicks: count(deliveries?.clicks),
     },
+    campaigns: {
+      total: packages.reduce((total, item) => total + item.campaigns, 0),
+      active: packages.reduce((total, item) => total + item.active, 0),
+      completed: packages.reduce((total, item) => total + item.completed, 0),
+      expired: packages.reduce((total, item) => total + item.expired, 0),
+      packages,
+    },
+    daily: dailyRows.map((row) => ({
+      day: row.day,
+      sent: count(row.sent),
+      delivered: count(row.delivered),
+      read: count(row.read_count),
+      clicks: clickByDay.get(row.day) || 0,
+    })),
     groups: {
       total: count(groups?.total),
       active: count(groups?.active),
+      authorized: count(groups?.authorized),
       posts: count(groups?.group_posts),
       lastPostedAt: groups?.last_posted_at || null,
     },

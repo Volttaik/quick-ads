@@ -39,6 +39,7 @@ export type SubmissionRow = {
 type SubmissionDetailRow = SubmissionRow & {
   title: string;
   description: string;
+  category: string | null;
   contact_phone: string;
   website_url: string;
   instagram_url: string;
@@ -69,6 +70,7 @@ export type SubmissionCampaign = {
   sentToday: number;
   dailyRemaining: number;
   expired: boolean;
+  performance: { sent: number; delivered: number; read: number; failed: number };
 };
 
 export type SubmissionPayload = {
@@ -79,6 +81,7 @@ export type SubmissionPayload = {
   attempts: number;
   title: string;
   message: string;
+  category: string;
   contactPhone: string;
   websiteUrl: string;
   instagramUrl: string;
@@ -213,7 +216,7 @@ export async function claimSubmission(workerId: string): Promise<SubmissionPaylo
 
 export async function getSubmissionPayload(id: string): Promise<SubmissionPayload> {
   const row = await one<SubmissionDetailRow>(
-    `SELECT s.*, a.title, a.description, a.contact_phone, a.website_url,
+    `SELECT s.*, a.title, a.description, a.category, a.contact_phone, a.website_url,
             a.instagram_url, a.facebook_url, a.other_social_url,
             m.object_key AS media_key, m.kind AS media_type, m.mime_type,
             o.package_code, o.package_name, o.target_reach, o.amount_kobo, o.currency,
@@ -245,6 +248,26 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
     [row.advertisement_id],
   );
   const uniqueReached = Number(reachedRow?.total) || 0;
+  const performanceRow = await one<{
+    sent: number;
+    delivered: number;
+    read_count: number;
+    failed: number;
+  }>(
+    `SELECT
+       COALESCE(SUM(CASE WHEN destination_type = 'recipient' AND status IN ('sent','delivered','read') THEN 1 ELSE 0 END), 0) AS sent,
+       COALESCE(SUM(CASE WHEN destination_type = 'recipient' AND delivered_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS delivered,
+       COALESCE(SUM(CASE WHEN destination_type = 'recipient' AND read_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS read_count,
+       COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed
+     FROM advertisement_distributions WHERE advertisement_id = ?`,
+    [row.advertisement_id],
+  );
+  const performance = {
+    sent: Number(performanceRow?.sent) || 0,
+    delivered: Number(performanceRow?.delivered) || 0,
+    read: Number(performanceRow?.read_count) || 0,
+    failed: Number(performanceRow?.failed) || 0,
+  };
   const targetReach = Number(row.target_reach) || 0;
   const durationDays = Number(row.duration_days) || 0;
   const campaignStarted = Boolean(row.starts_at);
@@ -266,6 +289,7 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
           sentToday,
           dailyRemaining: 0,
           expired: Boolean(row.ends_at && Date.parse(row.ends_at) <= Date.now()),
+          performance,
         };
       })()
     : null;
@@ -282,6 +306,7 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
     attempts: Number(row.attempts) || 0,
     title: row.title,
     message: row.description,
+    category: row.category || '',
     contactPhone: row.contact_phone,
     websiteUrl: row.website_url,
     instagramUrl: row.instagram_url,

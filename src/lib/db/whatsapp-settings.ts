@@ -20,7 +20,8 @@ type SettingsRow = {
 };
 
 const DEFAULTS: WhatsAppSettings = {
-  autoApprove: true,
+  // New deployments start conservative: a human approves the first requests.
+  autoApprove: false,
   dailyAdLimit: 1,
   weeklyAdLimit: 3,
   batchSize: 20,
@@ -45,7 +46,7 @@ export async function getWhatsAppSettings(): Promise<WhatsAppSettings> {
   await run(
     `INSERT OR IGNORE INTO whatsapp_settings
       (id, auto_approve, daily_ad_limit, weekly_ad_limit, batch_size, updated_at)
-     VALUES ('default', 1, 1, 3, 20, ?)`,
+     VALUES ('default', 0, 1, 3, 20, ?)`,
     [now],
   );
   return { ...DEFAULTS, updatedAt: now };

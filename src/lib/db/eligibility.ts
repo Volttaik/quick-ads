@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { all } from '@/lib/db/client';
+import { all, one } from '@/lib/db/client';
 import { normalizeAudiencePhone } from '@/lib/db/audience';
 import { getWhatsAppSettings } from '@/lib/db/whatsapp-settings';
 
@@ -8,6 +8,9 @@ type RecipientRow = {
   phone: string;
   consent_status: string;
   approval_status: string;
+  last_advertisement_at: string | null;
+  last_advertisement_id: string | null;
+  interests: string | null;
 };
 
 type SendRow = {
@@ -41,6 +44,70 @@ function chunks<T>(values: T[], size: number) {
   return result;
 }
 
+function parseInterests(value: string | null) {
+  try {
+    const parsed = JSON.parse(value || '[]') as unknown;
+    return Array.isArray(parsed)
+      ? parsed.map((item) => String(item).trim().toLowerCase()).filter(Boolean).slice(0, 20)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Counts the audience that can receive a campaign right now. This is the same
+ * consent, approval and frequency gate the bot uses; it is exposed only to the
+ * owner dashboard, never as recipient-level customer data.
+ */
+export async function countEligibleRecipients(advertisementId?: string) {
+  const settings = await getWhatsAppSettings();
+  const args: Array<string | number> = [];
+  let advertisementClause = '';
+  if (advertisementId) {
+    advertisementClause = `AND NOT EXISTS (
+      SELECT 1 FROM advertisement_distributions d
+       WHERE d.advertisement_id = ?
+         AND d.destination_type = 'recipient'
+         AND d.status IN ('sent', 'delivered', 'read')
+         AND (d.recipient_id = w.id OR (d.recipient_id IS NULL AND d.destination_address = w.phone))
+    )`;
+    args.push(advertisementId);
+  }
+  args.push(
+    settings.dailyAdLimit,
+    startOfLagosDay(new Date()).toISOString(),
+    settings.dailyAdLimit,
+    new Date(Date.now() - WEEK_MS).toISOString(),
+    settings.weeklyAdLimit,
+  );
+  const row = await one<{ total: number }>(
+    `SELECT COUNT(*) AS total
+       FROM whatsapp_audience w
+      WHERE w.consent_status = 'subscribed'
+        AND w.approval_status = 'approved'
+        ${advertisementClause}
+        AND (
+          ? <= 0 OR (
+            SELECT COUNT(*) FROM advertisement_distributions today
+             WHERE today.destination_type = 'recipient'
+               AND today.status IN ('sent', 'delivered', 'read')
+               AND today.sent_at >= ?
+               AND (today.recipient_id = w.id OR (today.recipient_id IS NULL AND today.destination_address = w.phone))
+          ) < ?
+        )
+        AND (
+          SELECT COUNT(*) FROM advertisement_distributions week
+           WHERE week.destination_type = 'recipient'
+             AND week.status IN ('sent', 'delivered', 'read')
+             AND week.sent_at >= ?
+             AND (week.recipient_id = w.id OR (week.recipient_id IS NULL AND week.destination_address = w.phone))
+        ) < ?`,
+    args,
+  );
+  return Number(row?.total) || 0;
+}
+
 /**
  * The single frequency gate used before any promotional send.
  *
@@ -61,14 +128,18 @@ export async function checkRecipientEligibility(input: {
       settings,
       eligible: [] as string[],
       excluded: { ineligible: 0, daily: 0, weekly: 0, alreadyReceived: 0 },
+      profiles: {} as Record<string, { interests: string[]; lastAdvertisementAt: string | null; lastAdvertisementId: string | null }>,
     };
   }
 
   const recipients: RecipientRow[] = [];
   for (const group of chunks(phones, 400)) {
     const rows = await all<RecipientRow>(
-      `SELECT phone, consent_status, approval_status FROM whatsapp_audience
-        WHERE phone IN (${group.map(() => '?').join(', ')})`,
+      `SELECT w.phone, w.consent_status, w.approval_status,
+              w.last_advertisement_at, w.last_advertisement_id, c.interests
+         FROM whatsapp_audience w
+         LEFT JOIN whatsapp_conversations c ON c.phone = w.phone
+        WHERE w.phone IN (${group.map(() => '?').join(', ')})`,
       group,
     );
     recipients.push(...rows);
@@ -115,6 +186,17 @@ export async function checkRecipientEligibility(input: {
 
   const eligible: string[] = [];
   const excluded = { ineligible: 0, daily: 0, weekly: 0, alreadyReceived: 0 };
+  const profiles: Record<
+    string,
+    { interests: string[]; lastAdvertisementAt: string | null; lastAdvertisementId: string | null }
+  > = {};
+  for (const row of recipients) {
+    profiles[row.phone] = {
+      interests: parseInterests(row.interests),
+      lastAdvertisementAt: row.last_advertisement_at || null,
+      lastAdvertisementId: row.last_advertisement_id || null,
+    };
+  }
   for (const phone of phones) {
     if (!eligibleBase.has(phone)) {
       excluded.ineligible += 1;
@@ -136,5 +218,5 @@ export async function checkRecipientEligibility(input: {
     eligible.push(phone);
   }
 
-  return { settings, eligible, excluded };
+  return { settings, eligible, excluded, profiles };
 }
