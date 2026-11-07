@@ -31,10 +31,8 @@ type SendRow = {
 
 const SUCCESS_STATUSES = new Set(['sent', 'delivered', 'read']);
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-// A calendar-day cap alone allows 23:59 and 00:01 sends. Every private
-// promotional message must also be at least this far from the previous one.
-const MIN_SPACING_MS = 48 * 60 * 60 * 1000;
 const LAGOS_OFFSET_MS = 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 function startOfLagosDay(now: Date) {
   const local = new Date(now.getTime() + LAGOS_OFFSET_MS);
@@ -87,7 +85,7 @@ export async function countEligibleRecipients(advertisementId?: string) {
     args.push(advertisementId);
   }
   args.push(
-    new Date(Date.now() - MIN_SPACING_MS).toISOString(),
+    new Date(Date.now() - settings.minSpacingHours * HOUR_MS).toISOString(),
     settings.dailyAdLimit,
     startOfLagosDay(new Date()).toISOString(),
     settings.dailyAdLimit,
@@ -148,7 +146,7 @@ export async function countEligibleRecipients(advertisementId?: string) {
  * Rules (all persisted in delivery records, so a restart cannot reset them):
  *  - no more than `dailyAdLimit` promotional ads in the current Lagos day;
  *  - no more than `weeklyAdLimit` in the rolling seven days;
- *  - at least 48 hours since the previous private advertisement;
+ *  - at least `minSpacingHours` since the previous private advertisement;
  *  - never the same advertisement twice;
  *  - never a recipient who replied STOP. Active group participants and
  *    approved subscribers are both eligible.
@@ -164,6 +162,12 @@ export async function checkRecipientEligibility(input: {
       settings,
       eligible: [] as string[],
       excluded: { ineligible: 0, daily: 0, weekly: 0, spacing: 0, alreadyReceived: 0 },
+      capacity: {
+        hourlyLimit: settings.hourlySendLimit,
+        hourlyRemaining: settings.hourlySendLimit,
+        dailyLimit: settings.dailySendLimit,
+        dailyRemaining: settings.dailySendLimit,
+      },
       profiles: {} as Record<string, { interests: string[]; lastAdvertisementAt: string | null; lastAdvertisementId: string | null }>,
     };
   }
@@ -218,6 +222,7 @@ export async function checkRecipientEligibility(input: {
   const now = new Date();
   const weekCutoff = new Date(now.getTime() - WEEK_MS).toISOString();
   const todayCutoff = startOfLagosDay(now).toISOString();
+  const spacingMs = settings.minSpacingHours * HOUR_MS;
 
   const sends: SendRow[] = [];
   for (const group of chunks(phones, 300)) {
@@ -278,7 +283,7 @@ export async function checkRecipientEligibility(input: {
       excluded.alreadyReceived += 1;
       continue;
     }
-    if (history && now.getTime() - history.lastSentAt < MIN_SPACING_MS) {
+    if (history && now.getTime() - history.lastSentAt < spacingMs) {
       excluded.spacing += 1;
       continue;
     }
@@ -293,5 +298,31 @@ export async function checkRecipientEligibility(input: {
     eligible.push(phone);
   }
 
-  return { settings, eligible, excluded, profiles };
+  // Global ceilings apply to every campaign and package tier, so a large
+  // campaign cannot turn its per-recipient allowance into a burst. Counts come
+  // from delivery records, so a service restart cannot reset them.
+  const [hourlyRow, dailyRow] = await Promise.all([
+    one<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM advertisement_distributions
+        WHERE destination_type = 'recipient'
+          AND status IN ('sent', 'delivered', 'read')
+          AND sent_at >= ?`,
+      [new Date(now.getTime() - HOUR_MS).toISOString()],
+    ),
+    one<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM advertisement_distributions
+        WHERE destination_type = 'recipient'
+          AND status IN ('sent', 'delivered', 'read')
+          AND sent_at >= ?`,
+      [todayCutoff],
+    ),
+  ]);
+  const capacity = {
+    hourlyLimit: settings.hourlySendLimit,
+    hourlyRemaining: Math.max(0, settings.hourlySendLimit - (Number(hourlyRow?.total) || 0)),
+    dailyLimit: settings.dailySendLimit,
+    dailyRemaining: Math.max(0, settings.dailySendLimit - (Number(dailyRow?.total) || 0)),
+  };
+
+  return { settings, eligible, excluded, capacity, profiles };
 }

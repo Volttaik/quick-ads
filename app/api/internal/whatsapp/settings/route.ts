@@ -12,6 +12,9 @@ const schema = z.object({
   dailyAdLimit: z.number().int().min(0).max(10).optional(),
   weeklyAdLimit: z.number().int().min(1).max(20).optional(),
   batchSize: z.number().int().min(1).max(100).optional(),
+  minSpacingHours: z.number().int().min(1).max(168).optional(),
+  hourlySendLimit: z.number().int().min(5).max(300).optional(),
+  dailySendLimit: z.number().int().min(50).max(2000).optional(),
 });
 
 export async function GET(request: NextRequest) {

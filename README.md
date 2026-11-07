@@ -75,8 +75,9 @@ archive (unpaid) ─────────────────────
 - Large campaigns are distributed in batches. The bot reports `deferred` after
   each batch; the submission stays `pending`, progress is preserved, and the
   next batch resumes with recipients who have not received the advert. Before
-  every send, delivery records enforce a rolling 48-hour minimum spacing plus
-  the recipient's daily and rolling seven-day limits.
+  every send, delivery records enforce a rolling 48-hour minimum spacing, a
+  global hourly and daily send ceiling shared by every package, plus the
+  recipient's daily and rolling seven-day limits.
 
 ## Security model
 
@@ -218,7 +219,7 @@ cover `timestamp.METHOD.path.rawBody`.
 | `POST /api/internal/whatsapp/audience/approve` | owner console → app | Approve or reject an individual request |
 | `POST /api/internal/whatsapp/audience/opt-out` | service → app | Store STOP/unsubscribe |
 | `POST /api/internal/whatsapp/audience/welcome` | service → app | Mark the welcome message as sent (never repeats) |
-| `GET/POST /api/internal/whatsapp/settings` | owner console → app | Auto Approve, daily/weekly limits and batch size |
+| `GET/POST /api/internal/whatsapp/settings` | owner console → app | Auto Approve, per-recipient limits, spacing and global send ceilings |
 | `POST /api/internal/whatsapp/distribution/eligibility` | service → app | Frequency gate for candidate recipients before a promotional send |
 | `POST /api/internal/whatsapp/conversation` | service → app | Read/update persistent conversation state and interests |
 | `POST /api/internal/whatsapp/discover` | service → app | Category/search discovery, limited to eligible advertisements |

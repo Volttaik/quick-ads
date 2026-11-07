@@ -7,6 +7,9 @@ export type WhatsAppSettings = {
   dailyAdLimit: number;
   weeklyAdLimit: number;
   batchSize: number;
+  minSpacingHours: number;
+  hourlySendLimit: number;
+  dailySendLimit: number;
   updatedAt: string;
 };
 
@@ -16,6 +19,9 @@ type SettingsRow = {
   daily_ad_limit: number;
   weekly_ad_limit: number;
   batch_size: number;
+  min_spacing_hours: number | null;
+  hourly_send_limit: number | null;
+  daily_send_limit: number | null;
   updated_at: string;
 };
 
@@ -25,6 +31,11 @@ const DEFAULTS: WhatsAppSettings = {
   dailyAdLimit: 1,
   weeklyAdLimit: 3,
   batchSize: 20,
+  // No recipient is messaged twice inside this rolling window, and the global
+  // ceilings cap bursts across all campaigns and package tiers.
+  minSpacingHours: 48,
+  hourlySendLimit: 40,
+  dailySendLimit: 600,
   updatedAt: '1970-01-01T00:00:00.000Z',
 };
 
@@ -35,6 +46,9 @@ function serialize(row: SettingsRow | null): WhatsAppSettings {
     dailyAdLimit: Number(row.daily_ad_limit),
     weeklyAdLimit: Number(row.weekly_ad_limit),
     batchSize: Number(row.batch_size),
+    minSpacingHours: Number(row.min_spacing_hours ?? DEFAULTS.minSpacingHours),
+    hourlySendLimit: Number(row.hourly_send_limit ?? DEFAULTS.hourlySendLimit),
+    dailySendLimit: Number(row.daily_send_limit ?? DEFAULTS.dailySendLimit),
     updatedAt: row.updated_at,
   };
 }
@@ -45,8 +59,9 @@ export async function getWhatsAppSettings(): Promise<WhatsAppSettings> {
   const now = isoNow();
   await run(
     `INSERT OR IGNORE INTO whatsapp_settings
-      (id, auto_approve, daily_ad_limit, weekly_ad_limit, batch_size, updated_at)
-     VALUES ('default', 0, 1, 3, 20, ?)`,
+      (id, auto_approve, daily_ad_limit, weekly_ad_limit, batch_size,
+       min_spacing_hours, hourly_send_limit, daily_send_limit, updated_at)
+     VALUES ('default', 0, 1, 3, 20, 48, 40, 600, ?)`,
     [now],
   );
   return { ...DEFAULTS, updatedAt: now };
@@ -58,7 +73,18 @@ function clamp(value: number, min: number, max: number, fallback: number) {
 }
 
 export async function updateWhatsAppSettings(
-  input: Partial<Pick<WhatsAppSettings, 'autoApprove' | 'dailyAdLimit' | 'weeklyAdLimit' | 'batchSize'>>,
+  input: Partial<
+    Pick<
+      WhatsAppSettings,
+      | 'autoApprove'
+      | 'dailyAdLimit'
+      | 'weeklyAdLimit'
+      | 'batchSize'
+      | 'minSpacingHours'
+      | 'hourlySendLimit'
+      | 'dailySendLimit'
+    >
+  >,
 ) {
   const current = await getWhatsAppSettings();
   const next = {
@@ -76,17 +102,33 @@ export async function updateWhatsAppSettings(
       input.batchSize === undefined
         ? current.batchSize
         : clamp(Number(input.batchSize), 1, 100, current.batchSize),
+    minSpacingHours:
+      input.minSpacingHours === undefined
+        ? current.minSpacingHours
+        : clamp(Number(input.minSpacingHours), 1, 168, current.minSpacingHours),
+    hourlySendLimit:
+      input.hourlySendLimit === undefined
+        ? current.hourlySendLimit
+        : clamp(Number(input.hourlySendLimit), 5, 300, current.hourlySendLimit),
+    dailySendLimit:
+      input.dailySendLimit === undefined
+        ? current.dailySendLimit
+        : clamp(Number(input.dailySendLimit), 50, 2000, current.dailySendLimit),
   };
   const now = isoNow();
   await run(
     `UPDATE whatsapp_settings
-        SET auto_approve = ?, daily_ad_limit = ?, weekly_ad_limit = ?, batch_size = ?, updated_at = ?
+        SET auto_approve = ?, daily_ad_limit = ?, weekly_ad_limit = ?, batch_size = ?,
+            min_spacing_hours = ?, hourly_send_limit = ?, daily_send_limit = ?, updated_at = ?
       WHERE id = 'default'`,
     [
       next.autoApprove ? 1 : 0,
       next.dailyAdLimit,
       next.weeklyAdLimit,
       next.batchSize,
+      next.minSpacingHours,
+      next.hourlySendLimit,
+      next.dailySendLimit,
       now,
     ],
   );
