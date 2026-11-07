@@ -18,8 +18,12 @@ export type AudienceRow = {
   approved_at: string | null;
   subscribed_at: string | null;
   unsubscribed_at: string | null;
+  first_interacted_at: string | null;
+  consent_at: string | null;
+  subscription_status: 'active' | 'stopped' | 'pending';
   last_interaction_at: string | null;
   last_advertisement_id: string | null;
+  last_advertisement_at: string | null;
   welcome_sent_at: string | null;
   profile_picture_url: string;
   profile_synced_at: string | null;
@@ -37,6 +41,9 @@ export type AudienceGroupRow = {
   authorized: number;
   allows_promotions: number;
   last_seen_at: string | null;
+  joined_at: string | null;
+  metadata: string;
+  last_posted_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -48,6 +55,7 @@ export function normalizeAudiencePhone(value: unknown) {
 
 export function serializeAudience(row: AudienceRow) {
   return {
+    id: row.id,
     phone: row.phone,
     whatsappId: row.whatsapp_id || '',
     displayName: row.display_name || '',
@@ -59,14 +67,30 @@ export function serializeAudience(row: AudienceRow) {
     consentSource: row.consent_source,
     subscribedAt: row.subscribed_at,
     unsubscribedAt: row.unsubscribed_at,
+    firstInteractedAt: row.first_interacted_at,
+    consentAt: row.consent_at,
+    subscriptionStatus: row.subscription_status,
     lastInteractionAt: row.last_interaction_at,
     lastAdvertisementId: row.last_advertisement_id || '',
+    lastAdvertisementAt: row.last_advertisement_at,
     welcomeSentAt: row.welcome_sent_at,
   };
 }
 
+function parseGroupMetadata(raw: string) {
+  try {
+    const parsed = JSON.parse(raw || '{}') as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 export function serializeGroup(row: AudienceGroupRow) {
   return {
+    id: row.id,
     whatsappGroupId: row.whatsapp_group_id,
     name: row.name || '',
     memberCount: row.member_count === null ? null : Number(row.member_count),
@@ -75,6 +99,9 @@ export function serializeGroup(row: AudienceGroupRow) {
     authorized: Boolean(row.authorized),
     allowsPromotions: Boolean(row.allows_promotions),
     lastSeenAt: row.last_seen_at,
+    joinedAt: row.joined_at,
+    lastPostedAt: row.last_posted_at,
+    metadata: parseGroupMetadata(row.metadata),
   };
 }
 
@@ -120,6 +147,9 @@ export async function optInAudience(input: {
         approved_at = ?,
         consent_source = ?,
         subscribed_at = COALESCE(subscribed_at, ?),
+        first_interacted_at = COALESCE(first_interacted_at, ?),
+        consent_at = CASE WHEN consent_status = 'unsubscribed' THEN ? ELSE COALESCE(consent_at, ?) END,
+        subscription_status = 'active',
         unsubscribed_at = NULL,
         last_interaction_at = ?,
         updated_at = ?
@@ -132,6 +162,9 @@ export async function optInAudience(input: {
         nextApproval,
         approvedAt,
         source,
+        now,
+        now,
+        now,
         now,
         now,
         now,
@@ -154,9 +187,24 @@ export async function optInAudience(input: {
   await run(
     `INSERT INTO whatsapp_audience
       (id, phone, whatsapp_id, display_name, consent_source, consent_status,
-       approval_status, approved_at, subscribed_at, last_interaction_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'subscribed', ?, ?, ?, ?, ?, ?)`,
-    [id, phone, whatsappId, displayName, source, approvalStatus, approvedAt, now, now, now, now],
+       approval_status, approved_at, subscribed_at, first_interacted_at, consent_at,
+       subscription_status, last_interaction_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'subscribed', ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+    [
+      id,
+      phone,
+      whatsappId,
+      displayName,
+      source,
+      approvalStatus,
+      approvedAt,
+      now,
+      now,
+      now,
+      now,
+      now,
+      now,
+    ],
   );
   const inserted = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE id = ?', [id]);
   return {
@@ -217,15 +265,16 @@ export async function optOutAudience(phone: string, source = 'whatsapp_message')
     const id = newId();
     await run(
       `INSERT INTO whatsapp_audience
-        (id, phone, consent_source, consent_status, unsubscribed_at, last_interaction_at, created_at, updated_at)
-       VALUES (?, ?, ?, 'unsubscribed', ?, ?, ?, ?)`,
-      [id, normalized, source, now, now, now, now],
+        (id, phone, consent_source, consent_status, unsubscribed_at, first_interacted_at,
+         subscription_status, last_interaction_at, created_at, updated_at)
+       VALUES (?, ?, ?, 'unsubscribed', ?, ?, 'stopped', ?, ?, ?)`,
+      [id, normalized, source, now, now, now, now, now],
     );
     return { unsubscribed: true, recipient: null };
   }
   await run(
     `UPDATE whatsapp_audience SET consent_status = 'unsubscribed', consent_source = ?,
-            unsubscribed_at = ?, last_interaction_at = ?, updated_at = ?
+            subscription_status = 'stopped', unsubscribed_at = ?, last_interaction_at = ?, updated_at = ?
       WHERE id = ?`,
     [source, now, now, now, existing.id],
   );
@@ -337,11 +386,12 @@ export async function markAudienceAdvertisement(advertisementId: string, address
   if (!phones.length) return;
   const now = isoNow();
   for (const phone of phones) {
-    await run('UPDATE whatsapp_audience SET last_advertisement_id = ?, updated_at = ? WHERE phone = ?', [
-      advertisementId,
-      now,
-      phone,
-    ]);
+    await run(
+      `UPDATE whatsapp_audience
+          SET last_advertisement_id = ?, last_advertisement_at = ?, updated_at = ?
+        WHERE phone = ?`,
+      [advertisementId, now, now, phone],
+    );
   }
 }
 
@@ -352,6 +402,8 @@ export async function syncGroups(
     memberCount?: number | null;
     authorized?: boolean;
     allowsPromotions?: boolean;
+    announce?: boolean;
+    botIsAdmin?: boolean;
   }>,
   options: { autoApprove?: boolean } = {},
 ) {
@@ -363,6 +415,10 @@ export async function syncGroups(
     seen.push(jid);
     const name = String(group.name || '').slice(0, 200);
     const memberCount = Number.isFinite(Number(group.memberCount)) ? Math.trunc(Number(group.memberCount)) : null;
+    const metadata = JSON.stringify({
+      announce: group.announce === true,
+      botIsAdmin: group.botIsAdmin === true,
+    });
     const existing = await one<AudienceGroupRow>(
       'SELECT * FROM whatsapp_broadcast_groups WHERE whatsapp_group_id = ?',
       [jid],
@@ -376,6 +432,10 @@ export async function syncGroups(
       if (group.authorized === true) {
         authorized = 1;
         approval = 'approved';
+      } else if (group.authorized === false) {
+        // An explicit in-group revoke by a verified admin (or the owner) wins.
+        authorized = 0;
+        approval = 'rejected';
       } else if (existing.approval_status === 'rejected') {
         authorized = 0;
       } else if (existing.approval_status === 'approved') {
@@ -394,17 +454,29 @@ export async function syncGroups(
         group.allowsPromotions === true ? 1 : group.allowsPromotions === false ? 0 : existing.allows_promotions;
       await run(
         `UPDATE whatsapp_broadcast_groups SET name = ?, member_count = ?, status = 'joined',
-                authorized = ?, approval_status = ?, allows_promotions = ?, last_seen_at = ?, updated_at = ?
+                authorized = ?, approval_status = ?, allows_promotions = ?, metadata = ?,
+                joined_at = COALESCE(joined_at, ?), last_seen_at = ?, updated_at = ?
           WHERE id = ?`,
-        [name || existing.name, memberCount, authorized, approval, allows, now, now, existing.id],
+        [
+          name || existing.name,
+          memberCount,
+          authorized,
+          approval,
+          allows,
+          metadata,
+          now,
+          now,
+          now,
+          existing.id,
+        ],
       );
     } else {
       const authorized = group.authorized === true || (options.autoApprove && group.allowsPromotions === true);
       await run(
         `INSERT INTO whatsapp_broadcast_groups
           (id, whatsapp_group_id, name, member_count, status, authorized, approval_status,
-           allows_promotions, last_seen_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'joined', ?, ?, ?, ?, ?, ?)`,
+           allows_promotions, metadata, joined_at, last_seen_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'joined', ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           newId(),
           jid,
@@ -413,6 +485,8 @@ export async function syncGroups(
           authorized ? 1 : 0,
           authorized ? 'approved' : 'pending',
           group.allowsPromotions === true ? 1 : 0,
+          metadata,
+          now,
           now,
           now,
           now,

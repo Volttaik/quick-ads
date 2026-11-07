@@ -19,13 +19,14 @@ export async function recordCampaignClick(input: {
   trackingId: string;
   visitorHash: string;
   destination: string;
+  recipientId?: string;
 }) {
   const now = isoNow();
   const day = now.slice(0, 10);
   const result = await run(
     `INSERT OR IGNORE INTO advertisement_clicks
-      (id, advertisement_id, tracking_id, visitor_hash, clicked_on, destination, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      (id, advertisement_id, tracking_id, visitor_hash, clicked_on, destination, recipient_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       newId(),
       input.advertisementId,
@@ -33,6 +34,7 @@ export async function recordCampaignClick(input: {
       input.visitorHash,
       day,
       String(input.destination || '').slice(0, 500),
+      input.recipientId || null,
       now,
     ],
   );
@@ -41,4 +43,22 @@ export async function recordCampaignClick(input: {
     [input.advertisementId],
   );
   return { recorded: result.rowsAffected > 0, total: Number(total?.total) || 0 };
+}
+
+/**
+ * Confirms that a recipient-attributed link was actually delivered in this
+ * campaign before attributing a click to them. This keeps a guessed ID from
+ * being accepted as a recipient click.
+ */
+export async function recipientReceivedAdvertisement(advertisementId: string, recipientId: string) {
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(recipientId)) return false;
+  const row = await one<{ id: string }>(
+    `SELECT d.id FROM advertisement_distributions d
+      WHERE d.advertisement_id = ? AND d.recipient_id = ?
+        AND d.destination_type = 'recipient'
+        AND d.status IN ('sent', 'delivered', 'read')
+      LIMIT 1`,
+    [advertisementId, recipientId],
+  );
+  return Boolean(row);
 }

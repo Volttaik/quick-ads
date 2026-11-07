@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getClickTarget, recordCampaignClick } from '@/lib/db/clicks';
+import {
+  getClickTarget,
+  recipientReceivedAdvertisement,
+  recordCampaignClick,
+} from '@/lib/db/clicks';
 import { verifyTrackingToken, visitorFingerprint } from '@/lib/tracking';
 
 export const runtime = 'nodejs';
@@ -44,6 +48,12 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const userAgent = request.headers.get('user-agent') || '';
   const day = new Date().toISOString().slice(0, 10);
   const visitorHash = visitorFingerprint(advertisementId, ip, userAgent, day);
+  const requestedRecipient = request.nextUrl.searchParams.get('rid') || '';
+  const recipientId = requestedRecipient
+    ? (await recipientReceivedAdvertisement(advertisementId, requestedRecipient).catch(() => false))
+      ? requestedRecipient
+      : undefined
+    : undefined;
 
   // A click is only counted after the destination is verified. Recording is
   // best-effort: analytics trouble must never block the advertiser's link.
@@ -52,6 +62,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     trackingId: token.slice(0, 120),
     visitorHash,
     destination,
+    recipientId,
   }).catch(() => undefined);
 
   return NextResponse.redirect(destination, 302);

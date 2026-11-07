@@ -268,11 +268,20 @@ export async function getCampaignReport(input: {
     read_at: string | null;
     display_name: string | null;
     profile_picture_url: string | null;
+    clicked: number;
   }>(
     `SELECT d.status, d.sent_at, d.delivered_at, d.read_at,
-            w.display_name, w.profile_picture_url
+            w.display_name, w.profile_picture_url,
+            EXISTS (
+              SELECT 1 FROM advertisement_clicks c
+               WHERE c.advertisement_id = d.advertisement_id
+                 AND c.recipient_id = w.id
+            ) AS clicked
        FROM advertisement_distributions d
-       LEFT JOIN whatsapp_audience w ON w.phone = d.destination_address
+       LEFT JOIN whatsapp_audience w ON w.id = COALESCE(
+         d.recipient_id,
+         (SELECT id FROM whatsapp_audience WHERE phone = d.destination_address LIMIT 1)
+       )
       WHERE d.advertisement_id = ? AND d.destination_type = 'recipient'
         AND d.status IN ${SUCCESS}
       ORDER BY d.sent_at DESC, d.created_at DESC
@@ -286,6 +295,7 @@ export async function getCampaignReport(input: {
     sentAt: row.sent_at,
     deliveredAt: row.delivered_at,
     readAt: row.read_at,
+    clicked: Boolean(row.clicked),
   }));
 
   const eventRows = await listCampaignEvents(input.advertisementId, 60);

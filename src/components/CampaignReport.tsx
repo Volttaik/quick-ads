@@ -318,6 +318,7 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
                                   : recipient.sentAt
                                     ? `Sent ${new Date(recipient.sentAt).toLocaleString()}`
                                     : ''}
+                              {recipient.clicked ? ' · Link clicked' : ''}
                             </p>
                           </div>
                           <Chip size="sm" variant="flat" color={status.color} startContent={recipient.status === 'read' ? <CheckCheck className="h-3.5 w-3.5" /> : undefined}>

@@ -70,9 +70,29 @@ export async function discoverAdvertisements(input: {
   }
   const query = String(input.query || '').trim().slice(0, 80);
   if (query) {
-    where.push('(a.title LIKE ? OR a.description LIKE ? OR a.category LIKE ?)');
-    const like = `%${query}%`;
-    args.push(like, like, like);
+    // Match any meaningful word rather than requiring the whole sentence. This
+    // keeps natural requests such as "houses for rent" or "businesses offering
+    // delivery" useful without inventing results.
+    const stopWords = new Set(['for', 'the', 'and', 'with', 'offering', 'offers', 'available', 'some', 'any', 'show', 'looking']);
+    const tokens = [
+      ...new Set(
+        query
+          .split(/\s+/)
+          .map((token) => token.trim())
+          .filter((token) => token.length >= 3 && !stopWords.has(token)),
+      ),
+    ].slice(0, 6);
+    if (tokens.length) {
+      where.push(
+        `(${tokens
+          .map(() => '(a.title LIKE ? OR a.description LIKE ? OR a.category LIKE ?)')
+          .join(' OR ')})`,
+      );
+      for (const token of tokens) {
+        const like = `%${token}%`;
+        args.push(like, like, like);
+      }
+    }
   }
 
   const limit = Math.min(Math.max(Math.trunc(input.limit || 3), 1), 3);
@@ -120,11 +140,15 @@ export async function discoverAdvertisements(input: {
 }
 
 export async function recordDiscoverySend(phone: string, advertisementId: string) {
+  const recipient = await one<{ id: string }>(
+    'SELECT id FROM whatsapp_audience WHERE phone = ? LIMIT 1',
+    [phone],
+  );
   await run(
     `INSERT OR IGNORE INTO whatsapp_discovery_sends
-      (id, phone, advertisement_id, sent_at)
-     VALUES (?, ?, ?, ?)`,
-    [newId(), phone, advertisementId, isoNow()],
+      (id, phone, recipient_id, advertisement_id, sent_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [newId(), phone, recipient?.id || null, advertisementId, isoNow()],
   );
   return { ok: true };
 }

@@ -15,6 +15,7 @@ const schema = z.object({
     address: z.string().max(200),
     type: z.enum(['recipient', 'group', 'status']),
     messageId: z.string().max(200).optional(),
+    recipientId: z.string().max(80).optional(),
   }),
 });
 

@@ -106,6 +106,7 @@ export type DistributionDestinationResult = {
   status: 'sent' | 'delivered' | 'read' | 'failed' | 'skipped';
   messageId?: string;
   error?: string;
+  recipientId?: string;
 };
 
 export type DistributionSummary = {
@@ -310,10 +311,29 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
  * the system's distribution history: it feeds the customer's performance
  * numbers and prevents duplicate sends on a retry or service restart.
  */
+async function markRecipientAdvertisement(
+  advertisementId: string,
+  recipientId: string | undefined,
+  now: string,
+) {
+  if (!recipientId) return;
+  await run(
+    `UPDATE whatsapp_audience
+        SET last_advertisement_id = ?, last_advertisement_at = ?, updated_at = ?
+      WHERE id = ?`,
+    [advertisementId, now, now, recipientId],
+  ).catch(() => undefined);
+}
+
 export async function recordDestinationSent(input: {
   id: string;
   workerId: string;
-  destination: { address: string; type: 'recipient' | 'group' | 'status'; messageId?: string };
+  destination: {
+    address: string;
+    type: 'recipient' | 'group' | 'status';
+    messageId?: string;
+    recipientId?: string;
+  };
 }) {
   const row = await one<SubmissionRow>('SELECT * FROM advertisement_submissions WHERE id = ?', [input.id]);
   if (!row) throw new ApiError(404, 'Submission not found.');
@@ -333,31 +353,56 @@ export async function recordDestinationSent(input: {
   if (existing) {
     await run(
       `UPDATE advertisement_distributions SET status = 'sent', message_id = COALESCE(?, message_id),
-              sent_at = COALESCE(sent_at, ?), delivered_at = NULL, read_at = NULL,
-              error = '', updated_at = ?
+              recipient_id = COALESCE(?, recipient_id), sent_at = COALESCE(sent_at, ?),
+              delivered_at = NULL, read_at = NULL, error = '', updated_at = ?
         WHERE id = ? AND status = 'failed'`,
-      [input.destination.messageId || null, now, now, existing.id],
+      [
+        input.destination.messageId || null,
+        input.destination.recipientId || null,
+        now,
+        now,
+        existing.id,
+      ],
     );
+    if (input.destination.type === 'recipient') {
+      await markRecipientAdvertisement(
+        row.advertisement_id,
+        input.destination.recipientId,
+        now,
+      );
+    }
     return { ok: true, duplicate: existing.status !== 'failed' };
   }
 
   await run(
     `INSERT INTO advertisement_distributions
-      (id, submission_id, advertisement_id, destination_type, destination_address, status,
-       message_id, error, sent_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'sent', ?, '', ?, ?, ?)`,
+      (id, submission_id, advertisement_id, destination_type, destination_address, recipient_id,
+       status, message_id, error, sent_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, '', ?, ?, ?)`,
     [
       newId(),
       input.id,
       row.advertisement_id,
       input.destination.type,
       input.destination.address || '',
+      input.destination.recipientId || null,
       input.destination.messageId || null,
       now,
       now,
       now,
     ],
   );
+  if (input.destination.type === 'recipient') {
+    await markRecipientAdvertisement(row.advertisement_id, input.destination.recipientId, now);
+  }
+  if (input.destination.type === 'group' && input.destination.address) {
+    await run(
+      `UPDATE whatsapp_broadcast_groups
+          SET last_posted_at = ?, updated_at = ?
+        WHERE whatsapp_group_id = ?`,
+      [now, now, input.destination.address],
+    ).catch(() => undefined);
+  }
   return { ok: true, duplicate: false };
 }
 
@@ -413,6 +458,7 @@ function sanitizeSummary(summary: DistributionSummary | undefined): Distribution
         status: destination.status === 'sent' || destination.status === 'delivered' || destination.status === 'read' || destination.status === 'skipped' ? destination.status : 'failed',
         messageId: destination.messageId ? String(destination.messageId).slice(0, 200) : undefined,
         error: destination.error ? String(destination.error).slice(0, 500) : undefined,
+        recipientId: destination.recipientId ? String(destination.recipientId).slice(0, 80) : undefined,
       }))
     : [];
   return {
@@ -477,13 +523,15 @@ async function persistDistributionRecords(input: {
     if (existing) {
       await run(
         `UPDATE advertisement_distributions
-            SET status = ?, message_id = COALESCE(?, message_id), error = ?,
+            SET status = ?, message_id = COALESCE(?, message_id),
+                recipient_id = COALESCE(?, recipient_id), error = ?,
                 sent_at = COALESCE(sent_at, ?), delivered_at = COALESCE(delivered_at, ?),
                 read_at = COALESCE(read_at, ?), updated_at = ?
           WHERE id = ?`,
         [
           best,
           destination.messageId || null,
+          destination.recipientId || null,
           (destination.error || '').slice(0, 500),
           sentAt,
           deliveredAt,
@@ -497,15 +545,16 @@ async function persistDistributionRecords(input: {
 
     await run(
       `INSERT INTO advertisement_distributions
-        (id, submission_id, advertisement_id, destination_type, destination_address, status,
-         message_id, error, sent_at, delivered_at, read_at, viewed_at, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, submission_id, advertisement_id, destination_type, destination_address, recipient_id,
+         status, message_id, error, sent_at, delivered_at, read_at, viewed_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         newId(),
         input.submissionId,
         input.advertisementId,
         destination.type,
         address,
+        destination.recipientId || null,
         best,
         destination.messageId || null,
         (destination.error || '').slice(0, 500),

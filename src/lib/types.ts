@@ -65,6 +65,7 @@ export type CampaignRecipient = {
   sentAt: string | null;
   deliveredAt: string | null;
   readAt: string | null;
+  clicked: boolean;
 };
 
 export type CampaignDay = {

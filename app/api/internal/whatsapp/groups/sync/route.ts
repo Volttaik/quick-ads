@@ -15,6 +15,8 @@ const group = z.object({
   // Only the service's explicit operator configuration sets these.
   authorized: z.boolean().optional(),
   allowsPromotions: z.boolean().optional(),
+  announce: z.boolean().optional(),
+  botIsAdmin: z.boolean().optional(),
 });
 
 const schema = z.object({ groups: z.array(group).max(500) });
