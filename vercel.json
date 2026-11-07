@@ -3,7 +3,7 @@
   "crons": [
     {
       "path": "/api/cron/sms",
-      "schedule": "* * * * *"
+      "schedule": "0 0 * * *"
     }
   ]
 }

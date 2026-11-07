@@ -7,10 +7,11 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 /**
- * Protected SMS worker. Vercel Cron calls this every minute (see vercel.json).
- * It processes a bounded batch so a large campaign never runs inside a single
- * request, and can also be called by an external scheduler with the same
- * bearer secret.
+ * Protected SMS worker. Vercel Cron calls this once per day (see vercel.json)
+ * on the Hobby plan, which limits cron to daily jobs. It processes a bounded
+ * batch so a large campaign never runs inside a single request, and can also be
+ * called by an external scheduler with the same bearer secret when more frequent
+ * dispatch is needed.
  */
 async function handle(request: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim();
