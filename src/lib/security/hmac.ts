@@ -28,7 +28,11 @@ export function verifyInternalRequest(request: NextRequest, rawBody: string) {
     throw new ApiError(401, 'Expired or missing service timestamp.');
   }
 
-  const expected = signatureFor(timestamp, request.method, request.nextUrl.pathname, rawBody);
+  // Sign the path including its query string. Query-less routes are unchanged,
+  // and routes such as /api/internal/whatsapp/audience?status=subscribed stay
+  // verifiable on both sides.
+  const signedPath = `${request.nextUrl.pathname}${request.nextUrl.search}`;
+  const expected = signatureFor(timestamp, request.method, signedPath, rawBody);
   const expectedBuffer = Buffer.from(expected, 'utf8');
   const receivedBuffer = Buffer.from(received, 'utf8');
   if (expectedBuffer.length !== receivedBuffer.length || !timingSafeEqual(expectedBuffer, receivedBuffer)) {

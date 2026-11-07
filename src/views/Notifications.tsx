@@ -26,7 +26,7 @@ export default function Notifications() {
       <PageHeader eyebrow="Notifications" title="Updates" subtitle="Activity on your advertisements, submissions and account."
         image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/h5wJ3BcwQCoy2tFMuxE89F/img_17mudEVdBHCrbw-k.jpg" alt="Character on a phone call" />}
         actions={<Button size="sm" variant="bordered" className="bg-background font-medium" isDisabled={!notifications.some((notification) => !notification.read)} onPress={() => void markAllRead()}>Mark all as read</Button>} />
-      <Card shadow="none" className="divide-y divide-default-100 border border-default-200">
+      <Card shadow="sm" className="divide-y divide-default-100 border border-default-200">
         {notifications.length === 0 && <p className="py-12 text-center text-sm text-default-500">No notifications yet.</p>}
         {notifications.map((notification) => {
           const Icon = icons[notification.kind] || Info;

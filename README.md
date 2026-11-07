@@ -68,8 +68,13 @@ archive ────────────────────────
 - R2 uploads use short-lived presigned PUT URLs with type and size validation.
   The bot receives a public or presigned download URL from the website; it never
   assumes a private object is public.
-- The bot distributes only to destinations configured by the platform owner.
-  Group membership is never harvested for private advertising.
+- The bot distributes only to recipients who opted in (or the owner's explicit
+  allowlist) and groups the owner authorized. Group membership is never
+  harvested for private advertising; `STOP` excludes a number immediately.
+- `advertisement_distributions` rows are written as each destination succeeds
+  and are returned as `alreadySent` on a retry, so a failed attempt or service
+  restart cannot send the same advertisement twice. Status views are never
+  inferred from a successful send.
 
 ## Local development
 
@@ -159,7 +164,17 @@ cover `timestamp.METHOD.path.rawBody`.
 | `GET /api/internal/submissions/stats` | service → app | Queue counts and recent submissions |
 | `POST /api/internal/submissions/:id/heartbeat` | service → app | Renew the processing lease |
 | `POST /api/internal/submissions/:id/result` | service → app | Record `published` or `failed` plus destination results |
+| `POST /api/internal/submissions/:id/sent` | service → app | Record a destination immediately; returned in `alreadySent` on retry |
 | `POST /api/internal/submissions/:id/requeue` | service → app | Owner retry of a failed/cancelled submission |
+| `GET /api/internal/whatsapp/audience?status=subscribed` | service → app | Consented recipients for distribution |
+| `GET /api/internal/whatsapp/audience?count=1` | service → app | Audience counts for the owner console |
+| `POST /api/internal/whatsapp/audience/opt-in` | service → app | Store voluntary opt-in and report whether a welcome is due |
+| `POST /api/internal/whatsapp/audience/opt-out` | service → app | Store STOP/unsubscribe |
+| `POST /api/internal/whatsapp/audience/welcome` | service → app | Mark the welcome message as sent (never repeats) |
+| `GET /api/internal/whatsapp/groups` | service → app | Discovered groups (`?authorized=1` for distribution) |
+| `POST /api/internal/whatsapp/groups/sync` | service → app | Upsert groups the account belongs to; new groups stay unauthorized |
+| `POST /api/internal/whatsapp/groups/authorize` | owner console → app | Owner authorizes/revokes a discovered group |
+| `POST /api/internal/whatsapp/receipts` | service → app | Genuine delivery/read receipts by message id |
 | `GET /health` | Railway | Public service health check |
 
 The bot serves its owner console on `/` and `/owner`, with owner-session JSON at
@@ -190,6 +205,7 @@ delivery requires a paired account and is reported separately.
   per-destination summary records every failure.
 - The WhatsApp session lives on the Railway volume. Without a volume, a redeploy
   requires a new QR scan.
-- Legacy campaign/recipient/group tables from the earlier self-service design
-  are no longer read or written by the application. They can be dropped after a
-  backup if their historical data is no longer needed.
+- Legacy campaign tables from the earlier self-service design are no longer
+  read or written by the application. The platform audience and authorized
+  groups live in `whatsapp_audience` and `whatsapp_broadcast_groups`
+  (migration `005_whatsapp_audience.sql`).

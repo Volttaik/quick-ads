@@ -115,6 +115,25 @@
     background-image: radial-gradient(hsl(var(--foreground) / 0.13) 1px, transparent 1px);
     background-size: 18px 18px;
   }
+  /*
+    Route fade is CSS-only and fully failsafe: the element's base state is
+    visible, and the animation only decorates the entrance. No page visibility
+    ever depends on JavaScript animation state.
+  */
+  .route-fade {
+    animation: route-fade 0.22s ease-out;
+  }
+  @keyframes route-fade {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .route-fade {
+      animation: none;
+    }
+  }
   .bg-dots-fade {
     -webkit-mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
     mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);

@@ -50,7 +50,7 @@ export default function Reviews() {
           {list.map((review) => {
             const ad = ads.find((candidate) => candidate.id === review.adId);
             return (
-              <Card key={review.id} shadow="none" className="border border-default-200"><CardBody className="p-5">
+              <Card key={review.id} shadow="sm" className="border border-default-200"><CardBody className="p-5">
                 <div className="flex items-start gap-3">
                   <Avatar name={review.name} size="sm" />
                   <div className="flex-1"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium">{review.name}</p><span className="text-xs text-default-400">{review.date}</span></div>

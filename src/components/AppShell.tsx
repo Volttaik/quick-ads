@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { Home, Compass, Plus, Megaphone, User, Menu, Bell, BarChart3, Star, Wallet, Settings, HelpCircle, LogOut } from 'lucide-react';
 import { Avatar, Badge, Button, Dropdown, DropdownItem, DropdownMenu, DropdownSection, DropdownTrigger } from '@heroui/react';
 import { cn } from '@/lib/utils';
@@ -78,11 +77,21 @@ export default function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       <main className="relative mx-auto max-w-6xl px-4 py-6 md:px-6 md:py-8">
-        <AnimatePresence mode="wait">
-          <motion.div key={pathname} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease: 'easeOut' }}>
-            {children}
-          </motion.div>
-        </AnimatePresence>
+        {/*
+          The App Router owns route rendering. Content is rendered directly:
+          wrapping it in an opacity-based enter animation (or an
+          AnimatePresence exit gate) makes the whole page depend on a client
+          animation committed after navigation. If that animation is
+          interrupted the outgoing/incoming page can stay at opacity 0 and
+          every later navigation looks blank until a hard reload.
+
+          The key only restarts a CSS-only fade. The base state is fully
+          visible, so even with animations disabled (or JS interrupted) the
+          page still renders.
+        */}
+        <div key={pathname} className="route-fade">
+          {children}
+        </div>
       </main>
 
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-default-200 bg-background/90 backdrop-blur-lg md:hidden">

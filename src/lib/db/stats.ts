@@ -2,11 +2,10 @@ import 'server-only';
 
 import { all, one } from '@/lib/db/client';
 import { listAds } from '@/lib/db/ads';
-import { parseSummary } from '@/lib/db/submissions';
 import type { DashboardStats } from '@/lib/types';
 
 export async function getDashboardStats(ownerId: string): Promise<DashboardStats> {
-  const [counts, summaries, activityRows, ads] = await Promise.all([
+  const [counts, deliveryTotals, activityRows, ads] = await Promise.all([
     one<{
       total: number;
       pending: number;
@@ -26,9 +25,15 @@ export async function getDashboardStats(ownerId: string): Promise<DashboardStats
        WHERE a.owner_id = ? AND a.status != 'archived'`,
       [ownerId],
     ),
-    all<{ distribution_summary: string }>(
-      `SELECT s.distribution_summary FROM advertisement_submissions s
-       JOIN advertisements a ON a.id = s.advertisement_id WHERE a.owner_id = ?`,
+    one<{ sent: number; delivered: number; read: number; status_views: number }>(
+      `SELECT
+        COALESCE(SUM(CASE WHEN d.status IN ('sent', 'delivered', 'read') THEN 1 ELSE 0 END), 0) AS sent,
+        COALESCE(SUM(CASE WHEN d.status IN ('delivered', 'read') THEN 1 ELSE 0 END), 0) AS delivered,
+        COALESCE(SUM(CASE WHEN d.read_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS read,
+        COALESCE(SUM(CASE WHEN d.viewed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS status_views
+       FROM advertisement_distributions d
+       JOIN advertisements a ON a.id = d.advertisement_id
+      WHERE a.owner_id = ?`,
       [ownerId],
     ),
     all<{ day: string; submitted: number; published: number }>(
@@ -42,19 +47,12 @@ export async function getDashboardStats(ownerId: string): Promise<DashboardStats
     listAds(ownerId),
   ]);
 
-  let totalSent = 0;
-  let totalDelivered = 0;
-  let totalRead = 0;
-  let totalStatusViews = 0;
-  let totalReached = 0;
-  for (const row of summaries) {
-    const summary = parseSummary(row.distribution_summary);
-    totalSent += Number(summary.sent) || 0;
-    totalDelivered += Number(summary.delivered) || 0;
-    totalRead += Number(summary.read) || 0;
-    totalStatusViews += Number(summary.statusViews) || 0;
-    totalReached += Number(summary.reached) || 0;
-  }
+  const totalSent = Number(deliveryTotals?.sent) || 0;
+  const totalDelivered = Number(deliveryTotals?.delivered) || 0;
+  const totalRead = Number(deliveryTotals?.read) || 0;
+  // Only genuinely observed Status views are counted; a Status send is not a view.
+  const totalStatusViews = Number(deliveryTotals?.status_views) || 0;
+  const totalReached = ads.reduce((sum, ad) => sum + (Number(ad.reachedCount) || 0), 0);
 
   const since = new Date();
   since.setUTCHours(0, 0, 0, 0);

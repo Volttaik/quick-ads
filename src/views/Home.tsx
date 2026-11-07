@@ -52,7 +52,7 @@ function How() {
       <div className="mt-12 grid gap-5 md:grid-cols-3">
         {steps.map((s, i) => (
           <motion.div key={s.t} {...rise} transition={{ ...rise.transition, delay: i * 0.08 }}>
-            <Card shadow="none" className="h-full border border-default-200">
+            <Card shadow="sm" className="h-full border border-default-200">
               <div className="flex h-56 items-end justify-center bg-gradient-to-b from-orange-50 to-default-50">
                 {s.img === 'record' && <img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/tS624uByHDMwZJ9zeBgQAX/img_zQCjKIHw5sT2Txf2.jpg" alt="Character recording a video" className="character h-[92%] w-auto" />}
                 {s.img === 'talk' && <img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/h5wJ3BcwQCoy2tFMuxE89F/img_17mudEVdBHCrbw-k.jpg" alt="Character talking on phone" className="character h-[92%] w-auto" />}
@@ -114,7 +114,7 @@ function Pricing() {
       <div className="mt-12 grid gap-5 md:grid-cols-3">
         {plans.map((p, i) => (
           <motion.div key={p.n} {...rise} transition={{ ...rise.transition, delay: i * 0.08 }}>
-            <Card shadow="none" className={`h-full border ${p.hot ? 'border-primary ring-1 ring-primary' : 'border-default-200'}`}>
+            <Card shadow="sm" className={`h-full border ${p.hot ? 'border-primary ring-1 ring-primary' : 'border-default-200'}`}>
               <CardBody className="gap-0 p-7">
                 <div className="flex items-center justify-between"><p className="font-semibold">{p.n}</p>{p.hot && <Chip size="sm" color="primary" variant="flat">Popular</Chip>}</div>
                 <p className="mt-4 text-4xl font-semibold tracking-tight">{p.p}</p><p className="text-sm text-default-500">{p.d}</p>
@@ -133,7 +133,7 @@ function CTA() {
   return (
     <section className="mx-auto max-w-7xl px-6 pb-24">
       <motion.div {...rise}>
-        <Card shadow="none" className="overflow-hidden bg-zinc-900">
+        <Card shadow="md" className="overflow-hidden bg-zinc-900">
           <CardBody className="flex flex-col items-center gap-6 p-0 md:flex-row md:items-end">
             <div className="flex-1 p-10 md:p-14">
               <h2 className="text-3xl font-semibold tracking-tight text-white md:text-4xl">Ready to get your products seen?</h2>

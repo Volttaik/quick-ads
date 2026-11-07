@@ -12,12 +12,27 @@ export default function AdDetail() {
   const params = useParams<{ id: string }>();
   const id = params?.id;
   const router = useRouter();
-  const { ads, adAction, deleteAd, loading } = useStore();
+  const { ads, adAction, deleteAd, loading, adsLoaded, loadError, refresh } = useStore();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const ad = ads.find((item) => item.id === id);
 
-  if (loading && !ad) return <div className="py-20 text-center text-sm text-default-500">Loading advertisement…</div>;
+  // A failed list request must read as an error with a retry — not as a
+  // missing advertisement — otherwise a network blip looks like data loss.
+  if (!ad && loadError) {
+    return (
+      <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-20 text-center">
+        <AlertTriangle className="h-8 w-8 text-danger-500" />
+        <p className="text-sm text-default-500">{loadError}</p>
+        <div className="flex gap-2">
+          <Button color="primary" size="sm" isLoading={retrying} onPress={() => { setRetrying(true); void refresh().finally(() => setRetrying(false)); }}>Try again</Button>
+          <Button as="a" href="/app/ads" size="sm" variant="bordered" className="bg-background">Back to ads</Button>
+        </div>
+      </div>
+    );
+  }
+  if (!ad && (!adsLoaded || loading)) return <div className="py-20 text-center text-sm text-default-500">Loading advertisement…</div>;
   if (!ad) return <div className="py-20 text-center"><p className="text-default-500">Ad not found.</p><Button as="a" href="/app/ads" className="mt-4">Back to ads</Button></div>;
 
   const submit = async () => {
@@ -50,7 +65,6 @@ export default function AdDetail() {
       await deleteAd(ad.id);
       toast.success('Advertisement deleted');
       router.push('/app/ads');
-      router.refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not delete the advertisement.');
     } finally {
@@ -105,9 +119,9 @@ export default function AdDetail() {
       </div>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard icon={<Inbox className="h-4 w-4" />} label="Sent" value={compact(ad.sentCount)} />
+        <StatCard icon={<Inbox className="h-4 w-4" />} label="Messages sent" value={compact(ad.sentCount)} />
         <StatCard icon={<CheckCircle2 className="h-4 w-4" />} label="Confirmed deliveries" value={compact(ad.deliveredCount)} />
-        <StatCard icon={<Eye className="h-4 w-4" />} label="Read" value={compact(ad.readCount)} />
+        <StatCard icon={<Eye className="h-4 w-4" />} label="Read receipts" value={compact(ad.readCount)} />
         <StatCard icon={<AlertTriangle className="h-4 w-4" />} label="Failed" value={compact(failed)} />
       </div>
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import type { Ad, AdInput, AppNotification, DashboardStats, Profile, Review, UserPreferences } from '@/lib/types';
@@ -9,6 +9,10 @@ type Store = {
   loggedIn: boolean;
   profile: Profile;
   loading: boolean;
+  /** True once the advertisement list has been fetched, even if it is empty. */
+  adsLoaded: boolean;
+  /** Set when the advertisement list itself could not be loaded. */
+  loadError: string;
   ads: Ad[];
   reviews: Review[];
   notifications: AppNotification[];
@@ -31,21 +35,42 @@ type Store = {
 
 const Ctx = createContext<Store | null>(null);
 
+/**
+ * Client API helper with a hard timeout. Without one, a stalled Turso/lambda
+ * request keeps the workspace in its loading state forever and every page
+ * that depends on shared data looks empty until the browser is reloaded.
+ */
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      ...(init?.body ? { 'content-type': 'application/json' } : {}),
-      ...init?.headers,
-    },
-    credentials: 'same-origin',
-  });
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string; fields?: Record<string, string> };
-  if (!response.ok) {
-    const detail = data.fields ? Object.values(data.fields)[0] : undefined;
-    throw new Error(detail || data.error || 'Request failed.');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20_000);
+  const forwardAbort = () => controller.abort();
+  init?.signal?.addEventListener('abort', forwardAbort);
+  try {
+    const response = await fetch(url, {
+      ...init,
+      headers: {
+        ...(init?.body ? { 'content-type': 'application/json' } : {}),
+        ...init?.headers,
+      },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const data = (await response.json().catch(() => ({}))) as T & { error?: string; fields?: Record<string, string> };
+    if (!response.ok) {
+      const detail = data.fields ? Object.values(data.fields)[0] : undefined;
+      throw new Error(detail || data.error || 'Request failed.');
+    }
+    return data;
+  } catch (error) {
+    if ((error as { name?: string })?.name === 'AbortError') {
+      throw new Error('The request took too long to respond. Check your connection and try again.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    init?.signal?.removeEventListener('abort', forwardAbort);
   }
-  return data;
 }
 
 export function StoreProvider({ initialUser, children }: { initialUser: Profile; children: ReactNode }) {
@@ -58,50 +83,109 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
   const [exploreAds, setExploreAds] = useState<Ad[]>([]);
   const [loading, setLoading] = useState(true);
+  const [adsLoaded, setAdsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  // Shared in-flight guard: the layout and the My Ads page both refresh on
+  // mount, and two overlapping responses must not fight over the same state.
+  const inFlight = useRef<Promise<void> | null>(null);
 
-  const refresh = useCallback(async () => {
-    try {
-      const [adData, reviewData, notificationData, dashboardData, settingsData] = await Promise.all([
-        api<{ ads: Ad[] }>('/api/ads'),
-        api<{ reviews: Review[] }>('/api/reviews'),
-        api<{ notifications: AppNotification[] }>('/api/notifications'),
-        api<{ stats: DashboardStats }>('/api/dashboard'),
-        api<{ preferences: UserPreferences }>('/api/settings'),
-      ]);
-      setAds(adData.ads);
-      setReviews(reviewData.reviews);
-      setNotifications(notificationData.notifications);
-      setStats(dashboardData.stats);
-      setPreferences(settingsData.preferences);
-    } catch (error) {
-      if (error instanceof Error && /sign in|unauthorized/i.test(error.message)) {
-        router.replace('/login');
-      } else {
-        toast.error(error instanceof Error ? error.message : 'Could not load your workspace.');
+  const refresh = useCallback((): Promise<void> => {
+    if (inFlight.current) return inFlight.current;
+
+    const task = (async () => {
+      setLoading(true);
+      try {
+        // Each dataset is independent: a failing reviews/settings request must
+        // not throw away a good advertisement response (which would make My Ads
+        // look empty) and vice versa.
+        const [adData, reviewData, notificationData, dashboardData, settingsData] = await Promise.allSettled([
+          api<{ ads: Ad[] }>('/api/ads'),
+          api<{ reviews: Review[] }>('/api/reviews'),
+          api<{ notifications: AppNotification[] }>('/api/notifications'),
+          api<{ stats: DashboardStats }>('/api/dashboard'),
+          api<{ preferences: UserPreferences }>('/api/settings'),
+        ]);
+
+        const rejected = [adData, reviewData, notificationData, dashboardData, settingsData].filter(
+          (result): result is PromiseRejectedResult => result.status === 'rejected',
+        );
+        const authExpired = rejected.some(
+          (result) => result.reason instanceof Error && /sign in|unauthorized/i.test(result.reason.message),
+        );
+
+        if (adData.status === 'fulfilled') {
+          setAds(adData.value.ads);
+          setAdsLoaded(true);
+        }
+        if (reviewData.status === 'fulfilled') setReviews(reviewData.value.reviews);
+        if (notificationData.status === 'fulfilled') setNotifications(notificationData.value.notifications);
+        if (dashboardData.status === 'fulfilled') setStats(dashboardData.value.stats);
+        if (settingsData.status === 'fulfilled') setPreferences(settingsData.value.preferences);
+
+        const adsError =
+          adData.status === 'rejected' && !authExpired
+            ? adData.reason instanceof Error
+              ? adData.reason.message
+              : 'Could not load your advertisements.'
+            : '';
+        setLoadError(adsError);
+
+        if (authExpired) {
+          router.replace('/login');
+        } else if (adsError) {
+          toast.error(adsError);
+        }
+      } catch (error) {
+        // The helper handles its own errors, but never leave `loading` true.
+        setLoadError(error instanceof Error ? error.message : 'Could not load your workspace.');
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
+    })();
+
+    inFlight.current = task;
+    void task.finally(() => {
+      if (inFlight.current === task) inFlight.current = null;
+    });
+    return task;
   }, [router]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  const refreshAds = useCallback(async () => {
-    const data = await api<{ ads: Ad[] }>('/api/ads');
-    setAds(data.ads);
-    const dashboardData = await api<{ stats: DashboardStats }>('/api/dashboard');
-    setStats(dashboardData.stats);
+  /** Dashboard numbers are a nicety: a failure here must not fail a saved ad. */
+  const settleStats = useCallback(async () => {
+    try {
+      const data = await api<{ stats: DashboardStats }>('/api/dashboard');
+      setStats(data.stats);
+    } catch {
+      // Keep the previous stats; the mutation already succeeded.
+    }
   }, []);
+
+  const refreshAds = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await api<{ ads: Ad[] }>('/api/ads');
+      setAds(data.ads);
+      setAdsLoaded(true);
+      setLoadError('');
+      await settleStats();
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Could not load your advertisements.');
+    } finally {
+      setLoading(false);
+    }
+  }, [settleStats]);
 
   const addAd = useCallback(async (input: AdInput) => {
     const data = await api<{ ad: Ad }>('/api/ads', { method: 'POST', body: JSON.stringify(input) });
     setAds((current) => [data.ad, ...current]);
-    const dashboardData = await api<{ stats: DashboardStats }>('/api/dashboard');
-    setStats(dashboardData.stats);
+    setAdsLoaded(true);
+    void settleStats();
     return data.ad;
-  }, []);
+  }, [settleStats]);
 
   const submitAd = useCallback(async (id: string) => {
     const data = await api<{ ad: Ad }>(`/api/ads/${id}/actions`, {
@@ -109,10 +193,9 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
       body: JSON.stringify({ action: 'submit' as const }),
     });
     setAds((current) => current.map((ad) => (ad.id === id ? data.ad : ad)));
-    const dashboardData = await api<{ stats: DashboardStats }>('/api/dashboard');
-    setStats(dashboardData.stats);
+    void settleStats();
     return data.ad;
-  }, []);
+  }, [settleStats]);
 
   const updateAd = useCallback(async (id: string, input: AdInput) => {
     const data = await api<{ ad: Ad }>(`/api/ads/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
@@ -123,9 +206,8 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
   const deleteAd = useCallback(async (id: string) => {
     await api(`/api/ads/${id}`, { method: 'DELETE' });
     setAds((current) => current.filter((ad) => ad.id !== id));
-    const dashboardData = await api<{ stats: DashboardStats }>('/api/dashboard');
-    setStats(dashboardData.stats);
-  }, []);
+    void settleStats();
+  }, [settleStats]);
 
   const adAction = useCallback(async (id: string, action: 'submit' | 'archive') => {
     const data = await api<{ ad: Ad }>(`/api/ads/${id}/actions`, {
@@ -133,10 +215,9 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
       body: JSON.stringify({ action }),
     });
     setAds((current) => current.map((ad) => (ad.id === id ? data.ad : ad)));
-    const dashboardData = await api<{ stats: DashboardStats }>('/api/dashboard');
-    setStats(dashboardData.stats);
+    void settleStats();
     return data.ad;
-  }, []);
+  }, [settleStats]);
 
   const updateProfile = useCallback(async (input: Record<string, unknown>) => {
     const data = await api<{ user: Profile }>('/api/profile', { method: 'PATCH', body: JSON.stringify(input) });
@@ -172,7 +253,6 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
   const logout = useCallback(async () => {
     await api('/api/auth/logout', { method: 'POST' });
     router.push('/');
-    router.refresh();
   }, [router]);
 
   const value = useMemo<Store>(
@@ -180,6 +260,8 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
       loggedIn: true,
       profile,
       loading,
+      adsLoaded,
+      loadError,
       ads,
       reviews,
       notifications,
@@ -202,6 +284,8 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
     [
       profile,
       loading,
+      adsLoaded,
+      loadError,
       ads,
       reviews,
       notifications,

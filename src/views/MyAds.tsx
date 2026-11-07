@@ -1,9 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Search, Plus, MoreHorizontal } from 'lucide-react';
+import { AlertTriangle, Search, Plus, MoreHorizontal, Megaphone } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Pagination, Select, SelectItem, Tab, Table, TableBody, TableCell, TableColumn, TableHeader, TableRow, Tabs } from '@heroui/react';
 import { PageHeader, StatusChip, Thumb } from '@/components/ui';
@@ -11,9 +11,10 @@ import { useStore } from '@/lib/store';
 import type { Ad } from '@/lib/types';
 
 const PER = 6;
+const TABS = ['all', 'pending', 'processing', 'published', 'failed', 'cancelled'];
 
 export default function MyAds() {
-  const { ads, adAction, deleteAd } = useStore();
+  const { ads, adAction, deleteAd, loading, adsLoaded, loadError, refresh } = useStore();
   const router = useRouter();
   const [tab, setTab] = useState<string>('all');
   const [query, setQuery] = useState('');
@@ -21,19 +22,43 @@ export default function MyAds() {
   const [page, setPage] = useState(1);
   const [deleting, setDeleting] = useState<Ad | null>(null);
   const [busy, setBusy] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Always read the current list when this page is opened. The shared store
+  // may hold data from an earlier visit (or a request made before the bot
+  // updated a submission); refresh() deduplicates in-flight requests and can
+  // never leave the page stuck in a loading state.
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const retry = async () => {
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const list = useMemo(() => {
+    const search = query.trim().toLowerCase();
     const filtered = ads.filter(
-      (ad) => (tab === 'all' || ad.submissionStatus === tab) && ad.title.toLowerCase().includes(query.toLowerCase()),
+      (ad) =>
+        (tab === 'all' || ad.submissionStatus === tab) &&
+        (!search || (ad.title || '').toLowerCase().includes(search)),
     );
     const compare: Record<string, (a: Ad, b: Ad) => number> = {
-      newest: (a, b) => b.createdAt.localeCompare(a.createdAt),
-      oldest: (a, b) => a.createdAt.localeCompare(b.createdAt),
+      newest: (a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''),
+      oldest: (a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''),
     };
-    return [...filtered].sort(compare[sort]);
+    return [...filtered].sort(compare[sort] || compare.newest);
   }, [ads, tab, query, sort]);
   const pages = Math.max(1, Math.ceil(list.length / PER));
-  const shown = list.slice((page - 1) * PER, page * PER);
+  // Deleting the last row on the final page must not leave an empty table.
+  const currentPage = Math.min(page, pages);
+  const shown = list.slice((currentPage - 1) * PER, currentPage * PER);
+  const initialLoading = !adsLoaded && loading;
 
   const act = async (ad: Ad, key: string) => {
     if (key === 'edit') return router.push(`/app/ads/${ad.id}/edit`);
@@ -71,46 +96,72 @@ export default function MyAds() {
         actions={<Button as={Link} href="/app/create" color="primary" size="sm" startContent={<Plus className="h-4 w-4" />} className="font-medium">New advertisement</Button>} />
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <Tabs selectedKey={tab} onSelectionChange={(key) => { setTab(String(key)); setPage(1); }} size="sm" className="overflow-x-auto">
-          {['all', 'pending', 'processing', 'published', 'failed'].map((value) => <Tab key={value} title={value[0].toUpperCase() + value.slice(1)} />)}
+          {TABS.map((value) => <Tab key={value} title={value === 'all' ? 'All' : value[0].toUpperCase() + value.slice(1)} />)}
         </Tabs>
         <div className="flex gap-2">
           <Input size="sm" variant="bordered" placeholder="Search advertisements" value={query} onValueChange={(value) => { setQuery(value); setPage(1); }} startContent={<Search className="h-4 w-4 text-default-400" />} className="w-56" />
-          <Select size="sm" variant="bordered" aria-label="Sort" selectedKeys={[sort]} onChange={(event) => event.target.value && setSort(event.target.value)} className="w-32">
-            <SelectItem key="newest">Newest</SelectItem><SelectItem key="oldest">Oldest</SelectItem>
+          <Select size="sm" variant="bordered" aria-label="Sort advertisements" disallowEmptySelection selectedKeys={[sort]} onSelectionChange={(keys) => { const next = Array.from(keys)[0]; if (next) setSort(String(next)); setPage(1); }} className="w-32">
+            <SelectItem key="newest">Newest</SelectItem>
+            <SelectItem key="oldest">Oldest</SelectItem>
           </Select>
         </div>
       </div>
-      <Table aria-label="Advertisements" removeWrapper={false} shadow="none" classNames={{ wrapper: 'border border-default-200 p-0', th: 'bg-default-50 first:pl-5', td: 'first:pl-5 py-3' }}
-        bottomContent={pages > 1 ? <div className="flex justify-center pb-3"><Pagination size="sm" page={page} total={pages} onChange={setPage} color="primary" /></div> : null}>
-        <TableHeader>
-          <TableColumn>ADVERTISEMENT</TableColumn><TableColumn className="hidden md:table-cell">SUBMITTED</TableColumn><TableColumn className="hidden md:table-cell">DISTRIBUTION</TableColumn><TableColumn>STATUS</TableColumn><TableColumn align="end"> </TableColumn>
-        </TableHeader>
-        <TableBody emptyContent="No advertisements here yet.">
-          {shown.map((ad) => (
-            <TableRow key={ad.id} className="cursor-pointer hover:bg-default-50" onClick={() => router.push(`/app/ads/${ad.id}`)}>
-              <TableCell><div className="flex items-center gap-3"><Thumb ad={ad} className="h-11 w-11 shrink-0 rounded-medium" /><div className="min-w-0"><p className="truncate font-medium">{ad.title}</p><p className="text-xs text-default-500">{ad.message}</p></div></div></TableCell>
-              <TableCell className="hidden text-sm text-default-500 md:table-cell">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : 'Draft'}</TableCell>
-              <TableCell className="hidden text-sm text-default-500 md:table-cell">{ad.sentCount ? `${ad.sentCount} sent` : '—'}</TableCell>
-              <TableCell><StatusChip status={ad.submissionStatus} /></TableCell>
-              <TableCell>
-                <div onClick={(event) => event.stopPropagation()} className="flex justify-end">
-                  <Dropdown placement="bottom-end"><DropdownTrigger><Button isIconOnly size="sm" variant="light" aria-label="Actions" isLoading={busy === ad.id}><MoreHorizontal className="h-4 w-4" /></Button></DropdownTrigger>
-                    <DropdownMenu aria-label="Advertisement actions" onAction={(key) => void act(ad, String(key))}>
-                      <DropdownItem key="view">View details</DropdownItem><DropdownItem key="edit" isDisabled={ad.submissionStatus === 'published'}>Edit</DropdownItem>
-                      <DropdownItem key="archive">Archive</DropdownItem>
-                      <DropdownItem key="delete" color="danger" className="text-danger">Delete</DropdownItem>
-                    </DropdownMenu>
-                  </Dropdown>
-                </div>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-large border border-danger-200 bg-danger-50 px-4 py-3 text-sm text-danger-700">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <p className="flex-1">{loadError}</p>
+          <Button size="sm" variant="bordered" className="border-danger-200 bg-background font-medium" isLoading={refreshing} onPress={() => void retry()}>Retry</Button>
+        </div>
+      )}
+
+      {initialLoading ? (
+        <div className="grid place-items-center rounded-large border border-default-200 py-16 text-sm text-default-500" aria-busy="true" aria-live="polite">
+          Loading your advertisements…
+        </div>
+      ) : !loadError && ads.length === 0 ? (
+        <div className="flex flex-col items-center gap-3 rounded-large border border-dashed border-default-300 bg-background px-6 py-16 text-center shadow-sm">
+          <span className="grid h-12 w-12 place-items-center rounded-full bg-orange-50 text-primary"><Megaphone className="h-5 w-5" /></span>
+          <div>
+            <h2 className="text-lg font-semibold tracking-tight">No advertisements yet</h2>
+            <p className="mt-1 text-sm text-default-500">Submit your first advertisement and Quick Ads will distribute it through its WhatsApp service.</p>
+          </div>
+          <Button as={Link} href="/app/create" color="primary" size="sm" className="font-medium" startContent={<Plus className="h-4 w-4" />}>New advertisement</Button>
+        </div>
+      ) : (
+        <Table aria-label="Advertisements" removeWrapper={false} shadow="sm" classNames={{ wrapper: 'border border-default-200 p-0', th: 'bg-default-50 first:pl-5', td: 'first:pl-5 py-3' }}
+          bottomContent={pages > 1 ? <div className="flex justify-center pb-3"><Pagination size="sm" page={currentPage} total={pages} onChange={setPage} color="primary" /></div> : null}>
+          <TableHeader>
+            <TableColumn>ADVERTISEMENT</TableColumn><TableColumn className="hidden md:table-cell">SUBMITTED</TableColumn><TableColumn className="hidden md:table-cell">DISTRIBUTION</TableColumn><TableColumn>STATUS</TableColumn><TableColumn align="end"> </TableColumn>
+          </TableHeader>
+          <TableBody emptyContent={loadError ? 'Your advertisements could not be loaded. Use Retry above.' : 'No advertisements match this filter.'}>
+            {shown.map((ad) => (
+              <TableRow key={ad.id} className="cursor-pointer hover:bg-default-50" onClick={() => router.push(`/app/ads/${ad.id}`)}>
+                <TableCell><div className="flex items-center gap-3"><Thumb ad={ad} className="h-11 w-11 shrink-0 rounded-medium" /><div className="min-w-0"><p className="truncate font-medium">{ad.title}</p><p className="truncate text-xs text-default-500">{ad.message}</p></div></div></TableCell>
+                <TableCell className="hidden text-sm text-default-500 md:table-cell">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : 'Draft'}</TableCell>
+                <TableCell className="hidden text-sm text-default-500 md:table-cell">{ad.sentCount ? `${ad.sentCount} sent` : '—'}</TableCell>
+                <TableCell><StatusChip status={ad.submissionStatus} /></TableCell>
+                <TableCell>
+                  <div onClick={(event) => event.stopPropagation()} className="flex justify-end">
+                    <Dropdown placement="bottom-end"><DropdownTrigger><Button isIconOnly size="sm" variant="light" aria-label="Actions" isLoading={busy === ad.id}><MoreHorizontal className="h-4 w-4" /></Button></DropdownTrigger>
+                      <DropdownMenu aria-label="Advertisement actions" onAction={(key) => void act(ad, String(key))}>
+                        <DropdownItem key="view">View details</DropdownItem><DropdownItem key="edit" isDisabled={ad.submissionStatus === 'published' || ad.submissionStatus === 'processing'}>Edit</DropdownItem>
+                        <DropdownItem key="archive" isDisabled={ad.submissionStatus === 'processing'}>Archive</DropdownItem>
+                        <DropdownItem key="delete" color="danger" className="text-danger">Delete</DropdownItem>
+                      </DropdownMenu>
+                    </Dropdown>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+
       <Modal isOpen={!!deleting} onOpenChange={(open) => !open && setDeleting(null)} size="sm">
         <ModalContent>{(close) => <>
           <ModalHeader>Delete this advertisement?</ModalHeader>
-          <ModalBody><p className="text-sm text-default-500">" {deleting?.title} " and its submission record will be removed. This cannot be undone.</p></ModalBody>
+          <ModalBody><p className="text-sm text-default-500">&ldquo;{deleting?.title}&rdquo; and its submission record will be removed. This cannot be undone.</p></ModalBody>
           <ModalFooter><Button variant="light" onPress={close}>Cancel</Button><Button color="danger" isLoading={busy === deleting?.id} onPress={() => void confirmDelete()}>Delete</Button></ModalFooter>
         </>}</ModalContent>
       </Modal>

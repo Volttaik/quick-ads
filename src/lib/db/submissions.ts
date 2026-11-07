@@ -3,6 +3,7 @@ import 'server-only';
 import { ApiError } from '@/lib/api';
 import { all, batch, isoNow, newId, one, run } from '@/lib/db/client';
 import { createNotification } from '@/lib/db/notifications';
+import { markAudienceAdvertisement } from '@/lib/db/audience';
 import { signedDownloadUrl } from '@/lib/storage/r2';
 import type { SubmissionStatus, SubmissionSummary } from '@/lib/types';
 
@@ -55,6 +56,8 @@ export type SubmissionPayload = {
   otherSocialUrl: string;
   submittedAt: string;
   media: { url: string; type: 'image' | 'video'; mimeType: string } | null;
+  /** Destinations already delivered for this submission (retry/restart safety). */
+  alreadySent: { address: string; type: 'recipient' | 'group' | 'status' }[];
 };
 
 export type DistributionDestinationResult = {
@@ -173,6 +176,14 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
   );
   if (!row) throw new ApiError(404, 'Submission not found.');
 
+  // The bot records every destination as soon as WhatsApp accepts it. A
+  // retry after a partial failure or a restart must not send it twice.
+  const sentRows = await all<{ destination_type: 'recipient' | 'group' | 'status'; destination_address: string }>(
+    `SELECT destination_type, destination_address FROM advertisement_distributions
+      WHERE submission_id = ? AND status IN ('sent', 'delivered', 'read')`,
+    [id],
+  );
+
   return {
     submissionId: row.id,
     advertisementId: row.advertisement_id,
@@ -194,7 +205,98 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
           mimeType: row.mime_type || (row.media_type === 'video' ? 'video/mp4' : 'image/jpeg'),
         }
       : null,
+    alreadySent: sentRows.map((item) => ({ address: item.destination_address, type: item.destination_type })),
   };
+}
+
+/**
+ * Records a destination as soon as WhatsApp returns a message id. The row is
+ * the system's distribution history: it feeds the customer's performance
+ * numbers and prevents duplicate sends on a retry or service restart.
+ */
+export async function recordDestinationSent(input: {
+  id: string;
+  workerId: string;
+  destination: { address: string; type: 'recipient' | 'group' | 'status'; messageId?: string };
+}) {
+  const row = await one<SubmissionRow>('SELECT * FROM advertisement_submissions WHERE id = ?', [input.id]);
+  if (!row) throw new ApiError(404, 'Submission not found.');
+  if (row.status !== 'processing') throw new ApiError(409, `Submission is ${row.status}, not processing.`);
+  if (row.lease_owner && row.lease_owner !== input.workerId) {
+    throw new ApiError(409, 'This submission is leased to another worker.');
+  }
+
+  const now = isoNow();
+  const existing = await one<{ id: string; status: string }>(
+    `SELECT id, status FROM advertisement_distributions
+      WHERE submission_id = ? AND destination_type = ? AND destination_address = ?
+      ORDER BY created_at ASC LIMIT 1`,
+    [input.id, input.destination.type, input.destination.address],
+  );
+
+  if (existing) {
+    await run(
+      `UPDATE advertisement_distributions SET status = 'sent', message_id = COALESCE(?, message_id),
+              sent_at = COALESCE(sent_at, ?), delivered_at = NULL, read_at = NULL,
+              error = '', updated_at = ?
+        WHERE id = ? AND status = 'failed'`,
+      [input.destination.messageId || null, now, now, existing.id],
+    );
+    return { ok: true, duplicate: existing.status !== 'failed' };
+  }
+
+  await run(
+    `INSERT INTO advertisement_distributions
+      (id, submission_id, advertisement_id, destination_type, destination_address, status,
+       message_id, error, sent_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'sent', ?, '', ?, ?, ?)`,
+    [
+      newId(),
+      input.id,
+      row.advertisement_id,
+      input.destination.type,
+      input.destination.address || '',
+      input.destination.messageId || null,
+      now,
+      now,
+      now,
+    ],
+  );
+  return { ok: true, duplicate: false };
+}
+
+/** Applies genuine WhatsApp delivery/read receipts by message id. */
+export async function applyDeliveryReceipts(
+  receipts: Array<{ messageId: string; status: 'delivered' | 'read' }>,
+) {
+  const now = isoNow();
+  let updated = 0;
+  for (const receipt of receipts) {
+    const rows = await all<{ id: string; status: string }>(
+      'SELECT id, status FROM advertisement_distributions WHERE message_id = ?',
+      [receipt.messageId],
+    );
+    for (const row of rows) {
+      if (receipt.status === 'read') {
+        await run(
+          `UPDATE advertisement_distributions
+              SET status = 'read', delivered_at = COALESCE(delivered_at, ?),
+                  read_at = COALESCE(read_at, ?), updated_at = ?
+            WHERE id = ?`,
+          [now, now, now, row.id],
+        );
+      } else if (row.status !== 'read') {
+        await run(
+          `UPDATE advertisement_distributions
+              SET status = 'delivered', delivered_at = COALESCE(delivered_at, ?), updated_at = ?
+            WHERE id = ?`,
+          [now, now, row.id],
+        );
+      }
+      updated += 1;
+    }
+  }
+  return { updated };
 }
 
 export async function heartbeatSubmission(id: string, workerId: string) {
@@ -222,9 +324,9 @@ function sanitizeSummary(summary: DistributionSummary | undefined): Distribution
     sent: Number(summary?.sent) || destinations.filter((item) => item.status === 'sent').length,
     delivered: Number(summary?.delivered) || destinations.filter((item) => item.status === 'delivered').length,
     read: Number(summary?.read) || destinations.filter((item) => item.status === 'read').length,
-    statusViews:
-      Number(summary?.statusViews) ||
-      destinations.filter((item) => item.type === 'status' && item.status !== 'failed' && item.status !== 'skipped').length,
+    // Status views are only ever the number the service actually observed.
+    // Sending to a Status audience is not the same as a recipient viewing it.
+    statusViews: Number(summary?.statusViews) || 0,
     failed: Number(summary?.failed) || destinations.filter((item) => item.status === 'failed').length,
     skipped: Number(summary?.skipped) || destinations.filter((item) => item.status === 'skipped').length,
     destinations,
@@ -236,41 +338,87 @@ function sanitizeSummary(summary: DistributionSummary | undefined): Distribution
  * numbers. Rows are rewritten from the reported summary so a retried result
  * cannot duplicate them.
  */
+const DELIVERY_STRENGTH: Record<string, number> = {
+  failed: 0,
+  skipped: 0,
+  sent: 1,
+  delivered: 2,
+  read: 3,
+};
+
+/**
+ * Per-destination delivery history. Rows written as each destination succeeded
+ * are updated in place — never deleted — so a retried result or a skipped
+ * duplicate cannot erase a genuine send, delivery or read receipt.
+ */
 async function persistDistributionRecords(input: {
   submissionId: string;
   advertisementId: string;
   summary: DistributionSummary;
   now: string;
 }) {
-  const destinations = input.summary.destinations || [];
-  const delivered = (status: string) => status === 'delivered' || status === 'read';
-  await batch([
-    { sql: 'DELETE FROM advertisement_distributions WHERE submission_id = ?', args: [input.submissionId] },
-    ...destinations.map((destination) => ({
-      sql: `INSERT INTO advertisement_distributions
+  for (const destination of input.summary.destinations || []) {
+    const address = destination.address || '';
+    const existing = await one<{ id: string; status: string }>(
+      `SELECT id, status FROM advertisement_distributions
+        WHERE submission_id = ? AND destination_type = ? AND destination_address = ?
+        ORDER BY created_at ASC LIMIT 1`,
+      [input.submissionId, destination.type, address],
+    );
+
+    const incoming = destination.status;
+    const best =
+      existing && (DELIVERY_STRENGTH[existing.status] || 0) > (DELIVERY_STRENGTH[incoming] || 0)
+        ? existing.status
+        : incoming;
+    const sentAt = best === 'failed' || best === 'skipped' ? null : input.now;
+    const deliveredAt = best === 'delivered' || best === 'read' ? input.now : null;
+    const readAt = best === 'read' ? input.now : null;
+
+    if (existing) {
+      await run(
+        `UPDATE advertisement_distributions
+            SET status = ?, message_id = COALESCE(?, message_id), error = ?,
+                sent_at = COALESCE(sent_at, ?), delivered_at = COALESCE(delivered_at, ?),
+                read_at = COALESCE(read_at, ?), updated_at = ?
+          WHERE id = ?`,
+        [
+          best,
+          destination.messageId || null,
+          (destination.error || '').slice(0, 500),
+          sentAt,
+          deliveredAt,
+          readAt,
+          input.now,
+          existing.id,
+        ],
+      );
+      continue;
+    }
+
+    await run(
+      `INSERT INTO advertisement_distributions
         (id, submission_id, advertisement_id, destination_type, destination_address, status,
          message_id, error, sent_at, delivered_at, read_at, viewed_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: [
+      [
         newId(),
         input.submissionId,
         input.advertisementId,
         destination.type,
-        destination.address || '',
-        destination.status,
+        address,
+        best,
         destination.messageId || null,
         (destination.error || '').slice(0, 500),
-        destination.status === 'failed' || destination.status === 'skipped' ? null : input.now,
-        delivered(destination.status) ? input.now : null,
-        destination.status === 'read' ? input.now : null,
-        destination.type === 'status' && destination.status !== 'failed' && destination.status !== 'skipped'
-          ? input.now
-          : null,
+        sentAt,
+        deliveredAt,
+        readAt,
+        null,
         input.now,
         input.now,
       ],
-    })),
-  ]);
+    );
+  }
 }
 
 export async function recordSubmissionResult(input: {
@@ -332,6 +480,12 @@ export async function recordSubmissionResult(input: {
               archived_at = NULL, updated_at = ? WHERE id = ?`,
       [now, now, row.advertisement_id],
     );
+    await markAudienceAdvertisement(
+      row.advertisement_id,
+      summary.destinations
+        ?.filter((item) => item.type === 'recipient' && ['sent', 'delivered', 'read'].includes(item.status))
+        .map((item) => item.address) || [],
+    ).catch(() => undefined);
   }
 
   await createNotification(row.owner_id, {

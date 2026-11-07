@@ -61,7 +61,7 @@ export function Thumb({ ad, className, fit = 'cover' }: { ad: Ad; className?: st
 export function AdCard({ ad }: { ad: Ad }) {
   return (
     <motion.div whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
-      <Card as={Link} href={`/app/ads/${ad.id}`} shadow="none" className="block border border-default-200 transition-shadow hover:shadow-medium">
+      <Card as={Link} href={`/app/ads/${ad.id}`} shadow="sm" className="block border border-default-200 transition-shadow hover:shadow-md">
         <Thumb ad={ad} className="aspect-[4/3]" />
         <CardBody className="gap-1 p-4">
           <div className="flex items-center justify-between"><span className="text-xs text-default-500">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : 'Not submitted'}</span><StatusChip status={ad.submissionStatus} /></div>
@@ -109,7 +109,7 @@ export function Stars({ value, size = 'h-4 w-4' }: { value: number; size?: strin
 
 export function Panel({ title, action, children, className }: { title?: string; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <Card shadow="none" className={cn('border border-default-200', className)}>
+    <Card shadow="sm" className={cn('border border-default-200', className)}>
       {title && <CardHeader className="flex items-center justify-between px-5 pt-5 pb-0"><h2 className="text-[15px] font-semibold">{title}</h2>{action}</CardHeader>}
       <CardBody className="p-5">{children}</CardBody>
     </Card>

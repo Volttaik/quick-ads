@@ -173,8 +173,9 @@ export default function CreateAd() {
       };
       const ad = existing ? await updateAd(existing.id, payload) : await addAd(payload);
       toast.success(saveAsDraft ? 'Draft saved' : existing ? 'Advertisement updated' : 'Advertisement submitted');
+      // Store state is already updated, so a router.refresh() here would only
+      // race the navigation and re-request the route we are leaving.
       router.push(`/app/ads/${ad.id}`);
-      router.refresh();
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : 'Could not save the advertisement.';
       setServerError(message);

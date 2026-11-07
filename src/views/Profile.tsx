@@ -89,9 +89,16 @@ export default function Profile() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Card shadow="none" className="overflow-hidden border border-default-200">
-        <div className="relative h-36 bg-gradient-to-r from-orange-100 via-orange-50 to-white">
-          <img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/u5QtZVY3sGffBcnFG3LWLa/img_U9JzLwVR9t3BF0fd.jpg" alt="" className="character absolute bottom-0 right-8 h-[130%]" />
+      <Card shadow="sm" className="overflow-hidden border border-default-200">
+        <div className="relative h-52 bg-gradient-to-r from-orange-100 via-orange-50 to-white sm:h-60">
+          {/* The character keeps its natural aspect ratio inside a taller
+              banner and is anchored to the floor, so the head is never cropped.
+              max-width prevents the image from overflowing narrow screens. */}
+          <img
+            src="https://images.fillout.com/917623/v8v5aazidi/generated-images/u5QtZVY3sGffBcnFG3LWLa/img_U9JzLwVR9t3BF0fd.jpg"
+            alt=""
+            className="character absolute bottom-0 right-3 h-full max-w-[62%] object-contain object-right-bottom sm:right-8 sm:max-w-[55%]"
+          />
         </div>
         <CardBody className="flex flex-col gap-4 px-6 pb-6 md:flex-row md:items-end">
           <label className="relative -mt-14 w-fit cursor-pointer">
