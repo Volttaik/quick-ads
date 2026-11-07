@@ -2,7 +2,14 @@ import 'server-only';
 
 import { ApiError } from '@/lib/api';
 import { all, one } from '@/lib/db/client';
-import { CAMPAIGN_TIMEZONE, listCampaignEvents, utcDayStart } from '@/lib/db/campaigns';
+import {
+  CAMPAIGN_TIMEZONE,
+  calculateDailyQuota,
+  listCampaignEvents,
+  utcDayStart,
+} from '@/lib/db/campaigns';
+import { lagosDayStart } from '@/lib/db/eligibility';
+import { getWhatsAppSettings } from '@/lib/db/whatsapp-settings';
 import type {
   AdCampaign,
   CampaignDay,
@@ -23,6 +30,8 @@ type ReportOrderRow = {
   status: string | null;
   created_at: string;
   submitted_at: string | null;
+  available_at: string | null;
+  submission_status: string | null;
 };
 
 type TotalsRow = {
@@ -40,6 +49,15 @@ const SUCCESS = "('sent', 'delivered', 'read')";
 
 function number(value: unknown) {
   return Number(value) || 0;
+}
+
+/** Never turn a phone-like WhatsApp push name into a customer-visible name. */
+function recipientName(value: string | null) {
+  const name = (value || '').trim();
+  if (!name || name.includes('@') || /^[+\d][\d\s().-]{6,}$/.test(name)) {
+    return 'WhatsApp user';
+  }
+  return name;
 }
 
 function dayLabel(date: string) {
@@ -143,7 +161,8 @@ export async function getCampaignReport(input: {
   const order = await one<ReportOrderRow>(
     `SELECT o.package_name, o.target_reach, o.duration_days, o.starts_at, o.ends_at,
             o.campaign_status, o.paid_at, o.status,
-            a.created_at, s.submitted_at
+            a.created_at, s.submitted_at, s.available_at,
+            s.status AS submission_status
        FROM advertisements a
        LEFT JOIN advertisement_orders o ON o.advertisement_id = a.id
        LEFT JOIN advertisement_submissions s ON s.advertisement_id = a.id
@@ -178,6 +197,51 @@ export async function getCampaignReport(input: {
     [input.advertisementId],
   );
 
+  // "Eligible now" uses the same persisted delivery history and the same
+  // Lagos-day / rolling-seven-day frequency limits as the bot. It is a live
+  // count, not the campaign target, so a customer can see whether the next
+  // batch has anywhere legitimate to go.
+  const settings = await getWhatsAppSettings();
+  const weekCutoff = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const todayCutoff = lagosDayStart().toISOString();
+  const eligibleRow = await one<{ total: number }>(
+    `SELECT COUNT(*) AS total
+       FROM whatsapp_audience w
+      WHERE w.consent_status = 'subscribed'
+        AND w.approval_status = 'approved'
+        AND NOT EXISTS (
+          SELECT 1 FROM advertisement_distributions d
+           WHERE d.advertisement_id = ?
+             AND d.destination_type = 'recipient'
+             AND d.status IN ${SUCCESS}
+             AND (d.recipient_id = w.id OR (d.recipient_id IS NULL AND d.destination_address = w.phone))
+        )
+        AND (
+          ? <= 0 OR (
+            SELECT COUNT(*) FROM advertisement_distributions today
+             WHERE today.destination_type = 'recipient'
+               AND today.status IN ${SUCCESS}
+               AND today.sent_at >= ?
+               AND (today.recipient_id = w.id OR (today.recipient_id IS NULL AND today.destination_address = w.phone))
+          ) < ?
+        )
+        AND (
+          SELECT COUNT(*) FROM advertisement_distributions week
+           WHERE week.destination_type = 'recipient'
+             AND week.status IN ${SUCCESS}
+             AND week.sent_at >= ?
+             AND (week.recipient_id = w.id OR (week.recipient_id IS NULL AND week.destination_address = w.phone))
+        ) < ?`,
+    [
+      input.advertisementId,
+      settings.dailyAdLimit,
+      todayCutoff,
+      settings.dailyAdLimit,
+      weekCutoff,
+      settings.weeklyAdLimit,
+    ],
+  );
+
   const target = number(order.target_reach);
   const reached = number(reachedRow?.total);
   const totalSent = number(totals?.recipient_sent);
@@ -185,11 +249,17 @@ export async function getCampaignReport(input: {
   const read = number(totals?.read_count);
   const clicks = number(clickRow?.total);
   const durationDays = number(order.duration_days) || 0;
+  const statusViews = number(totals?.status_views);
 
   let status: CampaignStatus | null = (order.campaign_status as CampaignStatus) || null;
   if (status === 'active' && order.ends_at && Date.parse(order.ends_at) <= Date.now()) {
     status = 'expired';
   }
+  const campaignOpen =
+    status !== 'expired' &&
+    status !== 'completed' &&
+    status !== 'failed' &&
+    (!order.ends_at || Date.parse(order.ends_at) > Date.now());
 
   const today = utcDayStart();
   const yesterday = new Date(today);
@@ -289,7 +359,7 @@ export async function getCampaignReport(input: {
     [input.advertisementId, pageSize, (page - 1) * pageSize],
   );
   const recipients = recipientRows.map((row) => ({
-    name: (row.display_name || '').trim() || 'WhatsApp user',
+    name: recipientName(row.display_name),
     avatarUrl: row.profile_picture_url || '',
     status: row.status,
     sentAt: row.sent_at,
@@ -346,6 +416,10 @@ export async function getCampaignReport(input: {
     sentToday: number(sentTodayRow?.total),
     progress: target > 0 ? Math.min(100, Math.round((reached / target) * 100)) : 0,
     shortfall: target > 0 ? Math.max(0, target - reached) : 0,
+    dailyQuota:
+      target > 0 && campaignOpen
+        ? calculateDailyQuota({ target, reached, endsAt: order.ends_at })
+        : 0,
   };
   return {
     campaign,
@@ -356,7 +430,16 @@ export async function getCampaignReport(input: {
     delivered,
     read,
     clicks,
-    statusViews: null,
+    // Zero means no verifiable Status view was observed, which is different
+    // from claiming that nobody viewed the Status post.
+    statusViews: statusViews > 0 ? statusViews : null,
+    eligibleRemaining: number(eligibleRow?.total),
+    nextBatchAt:
+      order.submission_status === 'pending' &&
+      order.available_at &&
+      Date.parse(order.available_at) > Date.now()
+        ? order.available_at
+        : null,
     channels: {
       recipients: totalSent,
       groups: number(totals?.group_sent),

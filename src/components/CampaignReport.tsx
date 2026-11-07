@@ -1,11 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
+  Check,
   CheckCheck,
   ChevronDown,
+  Clock,
   Eye,
   Loader2,
   MousePointerClick,
@@ -13,18 +15,22 @@ import {
   Target,
   UserRound,
   Users,
+  X,
 } from 'lucide-react';
 import { Button, Chip } from '@heroui/react';
 import { compact } from '@/lib/store';
 import { formatNaira } from '@/lib/packages';
 import type { Ad, CampaignRecipient, CampaignReport as CampaignReportData } from '@/lib/types';
 
-const recipientStatus: Record<CampaignRecipient['status'], { label: string; color: 'success' | 'primary' | 'default' | 'danger' }> = {
-  sent: { label: 'Sent', color: 'default' },
-  delivered: { label: 'Delivered', color: 'primary' },
-  read: { label: 'Read', color: 'success' },
-  failed: { label: 'Failed', color: 'danger' },
-  skipped: { label: 'Skipped', color: 'default' },
+const recipientStatus: Record<
+  CampaignRecipient['status'],
+  { label: string; color: 'success' | 'primary' | 'default' | 'danger'; icon: ReactNode }
+> = {
+  sent: { label: 'Sent', color: 'default', icon: <Check className="h-3.5 w-3.5" /> },
+  delivered: { label: 'Delivered', color: 'primary', icon: <CheckCheck className="h-3.5 w-3.5" /> },
+  read: { label: 'Read', color: 'success', icon: <CheckCheck className="h-3.5 w-3.5" /> },
+  failed: { label: 'Failed', color: 'danger', icon: <X className="h-3.5 w-3.5" /> },
+  skipped: { label: 'Skipped', color: 'default', icon: <Clock className="h-3.5 w-3.5" /> },
 };
 
 function RecipientAvatar({ url, name }: { url: string; name: string }) {
@@ -130,12 +136,19 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, ad.id]);
 
-  const target = Number(ad.campaign?.targetReach || ad.package?.targetReach || 0);
-  const reached = Number(ad.campaign?.uniqueReached ?? ad.reachedCount) || 0;
+  const target = Number(
+    report?.campaign.targetReach || ad.campaign?.targetReach || ad.package?.targetReach || 0,
+  );
+  const reached = Number(
+    report?.campaign.uniqueReached ?? ad.campaign?.uniqueReached ?? ad.reachedCount,
+  ) || 0;
   const progress = target > 0 ? Math.min(100, Math.round((reached / target) * 100)) : 0;
+  const today = report?.daily.length ? report.daily[report.daily.length - 1] : null;
+  const startsAt = report?.campaign.startsAt ?? ad.campaign?.startsAt;
+  const endsAt = report?.campaign.endsAt ?? ad.campaign?.endsAt;
   const period =
-    ad.campaign?.startsAt && ad.campaign?.endsAt
-      ? `${new Date(ad.campaign.startsAt).toLocaleDateString()} – ${new Date(ad.campaign.endsAt).toLocaleDateString()}`
+    startsAt && endsAt
+      ? `${new Date(startsAt).toLocaleDateString()} – ${new Date(endsAt).toLocaleDateString()}`
       : null;
 
   return (
@@ -152,7 +165,7 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
           </p>
           <p className="mt-1 text-xs text-default-500">
             {target > 0
-              ? `${compact(reached)} / ${compact(target)} unique recipients · ${compact(ad.sentToday)} sent today`
+              ? `${compact(reached)} / ${compact(target)} unique recipients · ${compact(today?.sent ?? report?.sentToday ?? ad.sentToday)} sent today`
               : 'Distribution history for this advertisement.'}
             {period ? ` · ${period}` : ''}
           </p>
@@ -216,10 +229,10 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
               <section>
                 <h3 className="text-sm font-semibold">Today&apos;s performance</h3>
                 <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  <Metric label="Sent" value={compact(report.sentToday)} hint={`Yesterday ${compact(report.sentYesterday)}`} />
-                  <Metric label="Delivered" value={compact(report.delivered)} hint="Confirmed receipts" />
-                  <Metric label="Read" value={compact(report.read)} hint="Read receipts" />
-                  <Metric label="Clicks" value={compact(report.clicks)} hint="Tracked link clicks" />
+                  <Metric label="Sent today" value={compact(today?.sent ?? report.sentToday)} hint={`Yesterday ${compact(report.sentYesterday)}`} />
+                  <Metric label="Delivered today" value={compact(today?.delivered ?? 0)} hint="Confirmed today" />
+                  <Metric label="Read today" value={compact(today?.read ?? 0)} hint="Read receipts today" />
+                  <Metric label="Clicks today" value={compact(today?.clicks ?? 0)} hint="Tracked link clicks" />
                 </div>
               </section>
 
@@ -237,6 +250,17 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
                     hint={report.campaign.durationDays ? `${report.campaign.durationDays} days` : undefined}
                   />
                 </div>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <Metric label="Total sent" value={compact(report.totalSent)} hint="Successful submissions" />
+                  <Metric label="Total delivered" value={compact(report.delivered)} hint="Genuine receipts" />
+                  <Metric label="Total read" value={compact(report.read)} hint="Read receipts" />
+                  <Metric label="Total clicks" value={compact(report.clicks)} hint="Tracked redirects" />
+                </div>
+                {report.statusViews !== null && (
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <Metric label="Status views" value={compact(report.statusViews)} hint="Observed only" />
+                  </div>
+                )}
                 {target > 0 && report.campaign.shortfall > 0 && report.campaign.status && ['expired', 'completed'].includes(report.campaign.status) && (
                   <p className="mt-2 text-xs text-default-500">
                     The campaign ended with {compact(report.campaign.shortfall)} of the {compact(target)} target not reached. Only genuine recipient sends are counted.
@@ -245,6 +269,41 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
                 <div className="mt-3 grid gap-2 text-xs text-default-500 sm:grid-cols-2">
                   <p className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{report.campaign.startsAt ? `Started ${new Date(report.campaign.startsAt).toLocaleDateString()}` : 'Start date not recorded'}</p>
                   <p className="flex items-center gap-1.5"><Send className="h-3.5 w-3.5" />{report.campaign.endsAt ? `Ends ${new Date(report.campaign.endsAt).toLocaleDateString()}` : 'No end date recorded'}</p>
+                </div>
+              </section>
+
+              <section>
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+                  <CalendarDays className="h-4 w-4 text-primary" /> Distribution schedule
+                </h3>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <Metric
+                    label="Daily cadence"
+                    value={report.campaign.dailyQuota ? `Up to ${compact(report.campaign.dailyQuota)}/day` : '—'}
+                    hint="Adjusted to remaining target"
+                  />
+                  <Metric
+                    label="Eligible now"
+                    value={compact(report.eligibleRemaining)}
+                    hint="After daily and 7-day limits"
+                  />
+                  <Metric
+                    label="Next batch"
+                    value={
+                      report.nextBatchAt
+                        ? new Date(report.nextBatchAt).toLocaleString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          })
+                        : report.campaign.status === 'active'
+                          ? 'Ready for next batch'
+                          : '—'
+                    }
+                    hint="Queue schedule"
+                  />
+                  <Metric label="Remaining target" value={target > 0 ? compact(report.campaign.remaining) : '—'} />
                 </div>
               </section>
 
@@ -321,7 +380,7 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
                               {recipient.clicked ? ' · Link clicked' : ''}
                             </p>
                           </div>
-                          <Chip size="sm" variant="flat" color={status.color} startContent={recipient.status === 'read' ? <CheckCheck className="h-3.5 w-3.5" /> : undefined}>
+                          <Chip size="sm" variant="flat" color={status.color} startContent={status.icon}>
                             {status.label}
                           </Chip>
                         </li>
@@ -364,7 +423,7 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
               </section>
 
               <p className="text-xs text-default-500">
-                Views are not fabricated. WhatsApp does not expose a reliable view count for direct messages or Status posts, so no view number is claimed here.
+                Views are only shown when WhatsApp reports a verifiable Status view. Direct-message sends and deliveries are not treated as views.
                 {' '}Clicks are counted once per visitor per day through a campaign-specific redirect. <MousePointerClick className="inline h-3.5 w-3.5" />
               </p>
             </>

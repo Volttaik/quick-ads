@@ -56,6 +56,8 @@ export type AdCampaign = {
   sentToday: number;
   progress: number;
   shortfall: number;
+  /** Current daily slice calculated from the remaining target and days left. */
+  dailyQuota?: number;
 };
 
 export type CampaignRecipient = {
@@ -95,6 +97,10 @@ export type CampaignReport = {
   clicks: number;
   /** null means WhatsApp does not expose the metric; it is not zero. */
   statusViews: number | null;
+  /** Approved audience not yet reached and currently inside frequency limits. */
+  eligibleRemaining: number;
+  /** Next scheduled queue time, when the bot has a future batch. */
+  nextBatchAt: string | null;
   channels: { recipients: number; groups: number; status: number };
   daily: CampaignDay[];
   timeline: CampaignTimelineEvent[];

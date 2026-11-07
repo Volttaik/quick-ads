@@ -26,7 +26,7 @@ export default function MyAds() {
   const [deleting, setDeleting] = useState<Ad | null>(null);
   const [busy, setBusy] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   // Always read the current list when this page is opened. The shared store
   // may hold data from an earlier visit (or a request made before the bot
@@ -62,8 +62,25 @@ export default function MyAds() {
   // Deleting the last row on the final page must not leave an empty table.
   const currentPage = Math.min(page, pages);
   const shown = list.slice((currentPage - 1) * PER, currentPage * PER);
-  const expandedAd = expanded ? ads.find((ad) => ad.id === expanded) ?? null : null;
+  const expandedAds = list.filter((ad) => expanded.has(ad.id));
   const initialLoading = !adsLoaded && loading;
+
+  const toggleExpanded = (id: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const closeExpanded = (id: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+  };
 
   const act = async (ad: Ad, key: string) => {
     if (key === 'edit') return router.push(`/app/ads/${ad.id}/edit`);
@@ -156,10 +173,10 @@ export default function MyAds() {
                       <Button
                         isIconOnly
                         size="sm"
-                        variant={expanded === ad.id ? 'flat' : 'light'}
-                        color={expanded === ad.id ? 'primary' : 'default'}
-                        aria-label={expanded === ad.id ? 'Hide campaign report' : 'View campaign report'}
-                        onPress={() => setExpanded((current) => (current === ad.id ? null : ad.id))}
+                        variant={expanded.has(ad.id) ? 'flat' : 'light'}
+                        color={expanded.has(ad.id) ? 'primary' : 'default'}
+                        aria-label={expanded.has(ad.id) ? 'Hide campaign report' : 'View campaign report'}
+                        onPress={() => toggleExpanded(ad.id)}
                       >
                         <BarChart3 className="h-4 w-4" />
                       </Button>
@@ -176,15 +193,15 @@ export default function MyAds() {
             ))}
           </TableBody>
         </Table>
-        {expandedAd && (
-          <div className="rounded-large border border-default-200 bg-background p-4 shadow-sm">
+        {expandedAds.map((ad) => (
+          <div key={ad.id} className="rounded-large border border-default-200 bg-background p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <p className="text-sm font-semibold">{expandedAd.title} — campaign report</p>
-              <Button size="sm" variant="light" onPress={() => setExpanded(null)}>Close</Button>
+              <p className="text-sm font-semibold">{ad.title} — campaign report</p>
+              <Button size="sm" variant="light" onPress={() => closeExpanded(ad.id)}>Close</Button>
             </div>
-            <CampaignReport ad={expandedAd} embedded />
+            <CampaignReport ad={ad} embedded />
           </div>
-        )}
+        ))}
         </div>
       )}
 

@@ -28,6 +28,11 @@ function startOfLagosDay(now: Date) {
   );
 }
 
+/** Shared boundary for reporting the same daily frequency window the bot uses. */
+export function lagosDayStart(now: Date = new Date()) {
+  return startOfLagosDay(now);
+}
+
 function chunks<T>(values: T[], size: number) {
   const result: T[][] = [];
   for (let index = 0; index < values.length; index += size) {

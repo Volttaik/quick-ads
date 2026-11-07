@@ -732,8 +732,9 @@ export async function recordSubmissionResult(input: {
       reached: Number(summary.uniqueReached) || 0,
       endsAt: order?.ends_at || null,
     });
-    // The day's slice is complete. The next batch waits for the next UTC day,
-    // so a 1,000-recipient campaign is not delivered in a single run.
+    // The day's slice may be complete, or there may be eligible recipients
+    // waiting for the next short batch interval. In both cases the next run is
+    // explicit, so a large campaign never empties its target in one go.
     const quotaSpent = dailyQuota > 0 && sentToday >= dailyQuota;
     const available = (quotaSpent ? nextUtcMidnight() : new Date(Date.now() + seconds * 1000)).toISOString();
     await run(
@@ -752,7 +753,8 @@ export async function recordSubmissionResult(input: {
         input.id,
       ],
     );
-    if (quotaSpent || Number(batchSummary.sent) === 0) {
+    const hadDestinations = Number(input.summary?.destinations?.length || 0) > 0;
+    if (quotaSpent || Number(batchSummary.sent) > 0 || hadDestinations) {
       await recordCampaignEvent({
         advertisementId: row.advertisement_id,
         eventType: 'batch_scheduled',
@@ -761,7 +763,11 @@ export async function recordSubmissionResult(input: {
           availableAt: available,
           sentToday,
           dailyQuota,
-          reason: quotaSpent ? 'daily_quota' : 'no_eligible_recipients',
+          reason: quotaSpent
+            ? 'daily_quota'
+            : Number(batchSummary.sent) > 0
+              ? 'batch_interval'
+              : 'no_successful_sends',
         },
         at: now,
       }).catch(() => undefined);
