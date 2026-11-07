@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { Send, AlertTriangle, Clock, Plus, Megaphone, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, Clock, Plus, Megaphone, CheckCircle2 } from 'lucide-react';
 import { Avatar, Button } from '@heroui/react';
 import ViewsChart from '@/components/ViewsChart';
+import QuickAdsBanner from '@/components/QuickAdsBanner';
 import { AdCard, FadeIn, PageHeader, Panel, StatCard, StatusChip, Stars } from '@/components/ui';
 import { useStore } from '@/lib/store';
 
@@ -78,12 +79,7 @@ export default function Dashboard() {
       </FadeIn>
 
       <FadeIn delay={0.17}>
-        <Panel title="How distribution works">
-          <div className="flex items-start gap-3 text-sm text-default-600">
-            <Send className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-            <p>You submit an advertisement. The centrally operated Quick Ads WhatsApp service reviews the queue, distributes approved advertisements to its own authorized audience, and reports the result back here. You never connect a WhatsApp account or configure recipients.</p>
-          </div>
-        </Panel>
+        <QuickAdsBanner />
       </FadeIn>
 
       <section>

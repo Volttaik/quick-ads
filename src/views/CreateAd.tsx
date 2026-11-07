@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { UploadCloud, MessageCircle, Send } from 'lucide-react';
+import { UploadCloud, MessageCircle } from 'lucide-react';
 import { Button, Card, CardBody, Input, Textarea } from '@heroui/react';
 import { PageHeader, Panel } from '@/components/ui';
+import QuickAdsBanner from '@/components/QuickAdsBanner';
 import { useStore } from '@/lib/store';
 import type { AdInput } from '@/lib/types';
 import { normalizePhone } from '@/lib/validation/ads';
@@ -226,12 +227,7 @@ export default function CreateAd() {
               </div>
             </div>
           </Panel>
-          <Panel title="What happens after you submit">
-            <div className="flex items-start gap-3 text-sm text-default-600">
-              <Send className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-              <p>Your advertisement enters the Quick Ads queue. The platform owner’s WhatsApp service distributes it to its authorized audience and records the result on this submission. You do not need a WhatsApp connection, recipient list or campaign.</p>
-            </div>
-          </Panel>
+          <QuickAdsBanner />
           {serverError && <p className="rounded-medium border border-danger-200 bg-danger-50 px-3 py-2 text-sm text-danger-700">{serverError}</p>}
           <div className="flex flex-wrap gap-2">
             <Button color="primary" className="font-medium" isLoading={busy} isDisabled={!canSubmit} onPress={() => void submit(false)}>{existing ? 'Save changes' : 'Submit advertisement'}</Button>
