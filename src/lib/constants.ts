@@ -1,3 +1,18 @@
+// Advertising categories offered when creating an advertisement and used by
+// the WhatsApp discovery flow. Kept explicit so discovery filters and the
+// website form cannot drift apart.
+export const DISCOVERY_CATEGORIES = [
+  'Phones & Electronics',
+  'Cars & Vehicles',
+  'Fashion & Clothing',
+  'Music & Entertainment',
+  'Property & Accommodation',
+  'Jobs & Opportunities',
+  'Food & Restaurants',
+  'Education',
+  'General Products & Services',
+] as const;
+
 export const CATEGORIES = [
   'Food & Drinks',
   'Fashion',

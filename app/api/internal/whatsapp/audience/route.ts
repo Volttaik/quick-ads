@@ -13,11 +13,12 @@ export async function GET(request: NextRequest) {
       return json({ counts: await audienceCounts() });
     }
     const status = request.nextUrl.searchParams.get('status') || '';
-    if (status === 'subscribed') {
+    if (status === 'subscribed' && !request.nextUrl.searchParams.get('approval')) {
       const limit = Number(request.nextUrl.searchParams.get('limit')) || 1000;
       return json({ recipients: await listSubscribedAudience(limit) });
     }
-    return json({ recipients: await listAudience(status) });
+    const approval = request.nextUrl.searchParams.get('approval') || '';
+    return json({ recipients: await listAudience(status, approval) });
   } catch (error) {
     return errorResponse(error);
   }

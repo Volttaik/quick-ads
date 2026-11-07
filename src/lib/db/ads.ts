@@ -1,16 +1,19 @@
 import 'server-only';
 
 import { ApiError } from '@/lib/api';
-import { all, batch, isoNow, newId, one, transaction } from '@/lib/db/client';
-import type { Ad, AdInput, AdStatus, SubmissionSummary } from '@/lib/types';
+import { all, batch, isoNow, newId, one, run, transaction } from '@/lib/db/client';
+import type { Ad, AdInput, AdStatus, CampaignStatus, PaymentStatus, SubmissionSummary } from '@/lib/types';
 import { publicMediaUrl } from '@/lib/storage/r2';
-import { parseSummary, submissionInsertStatement } from '@/lib/db/submissions';
+import { parseSummary } from '@/lib/db/submissions';
+import { abandonOrder, getOrderByAd, orderInsertStatement } from '@/lib/db/payments';
+import { getPackage } from '@/lib/packages';
 
 export type AdRow = {
   id: string;
   owner_id: string;
   title: string;
   description: string;
+  category?: string;
   status: string;
   contact_phone: string;
   website_url: string;
@@ -35,6 +38,22 @@ export type AdRow = {
   read_count?: number | null;
   status_views?: number | null;
   reached_count?: number | null;
+  order_id?: string | null;
+  package_code?: string | null;
+  package_name?: string | null;
+  amount_kobo?: number | null;
+  currency?: string | null;
+  target_reach?: number | null;
+  duration_days?: number | null;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  campaign_status?: string | null;
+  sent_today?: number | null;
+  click_count?: number | null;
+  order_status?: string | null;
+  order_reference?: string | null;
+  paid_at?: string | null;
+  order_verified_at?: string | null;
 };
 
 const AD_SELECT = `
@@ -58,9 +77,30 @@ const AD_SELECT = `
       WHERE d.advertisement_id = a.id AND d.viewed_at IS NOT NULL) AS status_views,
     (SELECT COUNT(DISTINCT d.destination_address) FROM advertisement_distributions d
       WHERE d.advertisement_id = a.id AND d.destination_type = 'recipient'
-        AND d.status IN ('sent', 'delivered', 'read')) AS reached_count
+        AND d.status IN ('sent', 'delivered', 'read')) AS reached_count,
+    o.id AS order_id,
+    o.package_code AS package_code,
+    o.package_name AS package_name,
+    o.amount_kobo AS amount_kobo,
+    o.currency AS currency,
+    o.target_reach AS target_reach,
+    o.duration_days AS duration_days,
+    o.starts_at AS starts_at,
+    o.ends_at AS ends_at,
+    o.campaign_status AS campaign_status,
+    (SELECT COUNT(*) FROM advertisement_distributions d
+      WHERE d.advertisement_id = a.id AND d.destination_type = 'recipient'
+        AND d.status IN ('sent', 'delivered', 'read')
+        AND d.sent_at >= strftime('%Y-%m-%dT00:00:00.000Z', 'now')) AS sent_today,
+    (SELECT COUNT(*) FROM advertisement_clicks c
+      WHERE c.advertisement_id = a.id) AS click_count,
+    o.status AS order_status,
+    o.reference AS order_reference,
+    o.paid_at AS paid_at,
+    o.verified_at AS order_verified_at
   FROM advertisements a
   LEFT JOIN advertisement_submissions s ON s.advertisement_id = a.id
+  LEFT JOIN advertisement_orders o ON o.advertisement_id = a.id
   LEFT JOIN advertisement_media m ON m.id = (
     SELECT id FROM advertisement_media
     WHERE advertisement_id = a.id ORDER BY sort_order ASC LIMIT 1
@@ -91,19 +131,61 @@ export function serializeAd(row: AdRow): Ad {
   // The advertisements.status column keeps its legacy vocabulary
   // (draft/pending/active/archived); the submission is the source of truth for
   // distribution state, and the browser only ever sees the simplified status.
-  const submissionStatus = row.submission_status
-    ? normalizeAdStatus(row.submission_status)
-    : row.status === 'archived'
-      ? 'cancelled'
-      : normalizeAdStatus(row.status);
+  // An unpaid order is shown as awaiting payment even though no submission
+  // row exists yet — that row is created only after verified payment.
+  const awaitingPayment = Boolean(row.order_id) && row.order_status !== 'successful';
+  const cancelled = row.status === 'archived' || Boolean(row.archived_at);
+  const submissionStatus: AdStatus = cancelled
+    ? 'cancelled'
+    : awaitingPayment
+      ? 'awaiting_payment'
+      : row.submission_status
+        ? normalizeAdStatus(row.submission_status)
+        : normalizeAdStatus(row.status);
 
   const mediaType = (row.media_type || 'image') as 'image' | 'video';
   const mediaUrl = row.media_key ? publicMediaUrl(row.media_key) : '';
+  const paymentStatus = row.order_id ? (row.order_status as PaymentStatus) : null;
+  const recorded = parseSummary(row.distribution_summary) as SubmissionSummary;
+  // Recipient addresses and message ids are internal delivery identifiers.
+  // The browser only ever receives campaign-level numbers; the paginated
+  // report endpoint supplies display names and avatars without a JID.
+  const distribution: SubmissionSummary = {
+    total: Number(recorded.total) || 0,
+    sent: Number(recorded.sent) || 0,
+    delivered: Number(recorded.delivered) || 0,
+    read: Number(recorded.read) || 0,
+    statusViews: Number(recorded.statusViews) || 0,
+    reached: Number(recorded.reached) || 0,
+    failed: Number(recorded.failed) || 0,
+    skipped: Number(recorded.skipped) || 0,
+    target: Number(recorded.target) || 0,
+    uniqueReached: Number(recorded.uniqueReached) || Number(row.reached_count) || 0,
+    shortfall: Number(recorded.shortfall) || 0,
+  };
+  const targetReach = Number(row.target_reach) || Number(distribution.target) || 0;
+  const uniqueReached = Number(row.reached_count) || Number(distribution.uniqueReached) || 0;
+  const durationDays = Number(row.duration_days) || getPackage(row.package_code)?.durationDays || 0;
+  const campaign: Ad['campaign'] = row.order_id
+    ? {
+        status: (row.campaign_status as CampaignStatus) || null,
+        startsAt: row.starts_at || null,
+        endsAt: row.ends_at || null,
+        durationDays,
+        targetReach,
+        uniqueReached,
+        remaining: Math.max(0, targetReach - uniqueReached),
+        sentToday: Number(row.sent_today) || 0,
+        progress: targetReach > 0 ? Math.min(100, Math.round((uniqueReached / targetReach) * 100)) : 0,
+        shortfall: targetReach > 0 ? Math.max(0, targetReach - uniqueReached) : 0,
+      }
+    : null;
 
   return {
     id: row.id,
     title: row.title,
     message: row.description,
+    category: row.category || 'General Products & Services',
     status: submissionStatus === 'draft' ? 'draft' : submissionStatus,
     thumbnail: mediaUrl || '/ad-placeholder.svg',
     mediaType,
@@ -114,7 +196,7 @@ export function serializeAd(row: AdRow): Ad {
     processingStartedAt: row.processing_started_at || null,
     completedAt: row.completed_at || null,
     submissionError: row.submission_error || '',
-    distribution: parseSummary(row.distribution_summary) as SubmissionSummary,
+    distribution,
     contactPhone: row.contact_phone || '',
     websiteUrl: row.website_url || '',
     instagramUrl: row.instagram_url || '',
@@ -124,7 +206,25 @@ export function serializeAd(row: AdRow): Ad {
     deliveredCount: Number(row.delivered_count) || 0,
     readCount: Number(row.read_count) || 0,
     statusViews: Number(row.status_views) || 0,
-    reachedCount: Number(row.reached_count) || 0,
+    reachedCount: uniqueReached,
+    sentToday: Number(row.sent_today) || 0,
+    clicks: Number(row.click_count) || 0,
+    campaign,
+    paymentStatus,
+    paymentReference: row.order_reference || '',
+    package: row.order_id
+      ? {
+          code: row.package_code || '',
+          name: row.package_name || '',
+          price: Number(row.amount_kobo) / 100,
+          amountKobo: Number(row.amount_kobo) || 0,
+          currency: row.currency || 'NGN',
+          targetReach,
+          durationDays,
+        }
+      : null,
+    paidAt: row.paid_at || null,
+    paymentVerifiedAt: row.order_verified_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -165,6 +265,11 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
   if (!draft && !input.media) throw new ApiError(422, 'Upload an advertisement image before submitting.');
   if (input.media) assertMediaKey(ownerId, input.media.key);
 
+  const selectedPackage = getPackage(input.packageCode);
+  if (!draft && !selectedPackage) {
+    throw new ApiError(422, 'Choose an advertising package before submitting.');
+  }
+
   const id = newId();
   const now = isoNow();
 
@@ -173,12 +278,13 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
       sql: `INSERT INTO advertisements
         (id, owner_id, title, description, category, status, contact_phone, website_url,
          instagram_url, facebook_url, other_social_url, created_at, updated_at)
-        VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         ownerId,
         input.title.trim(),
         input.message.trim(),
+        input.category || 'General Products & Services',
         draft ? 'draft' : 'pending',
         input.contactPhone,
         (input.websiteUrl || '').trim(),
@@ -198,8 +304,11 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
       args: [newId(), id, input.media.key, input.media.mimeType, input.media.size, now],
     });
   }
-  // A draft stays out of the distribution queue until it is explicitly submitted.
-  if (!draft) statements.push(submissionInsertStatement(id, ownerId, now));
+  // A campaign is created unpaid. Payment verification creates the
+  // submission, so an unpaid advertisement can never reach the bot queue.
+  if (!draft && selectedPackage) {
+    statements.push(orderInsertStatement({ advertisementId: id, ownerId, package: selectedPackage, now }));
+  }
 
   await batch(statements);
   return getAd(ownerId, id);
@@ -217,18 +326,30 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
   if (existing.submission_status === 'failed' || existing.submission_status === 'cancelled') {
     throw new ApiError(409, 'This advertisement can no longer be edited.');
   }
+  const order = await getOrderByAd(id);
+  if (order?.status === 'successful' && existing.submission_status) {
+    throw new ApiError(409, 'This campaign has been paid for and can no longer be edited.');
+  }
+  const selectedPackage = input.packageCode ? getPackage(input.packageCode) : null;
+  if (input.packageCode && !selectedPackage) {
+    throw new ApiError(422, 'Choose a valid advertising package.');
+  }
+  if (order?.status === 'successful' && selectedPackage && selectedPackage.code !== order.package_code) {
+    throw new ApiError(409, 'The package cannot be changed after payment.');
+  }
   if (input.media) assertMediaKey(ownerId, input.media.key);
 
   const now = isoNow();
   const statements: { sql: string; args: Array<string | number> }[] = [
     {
       sql: `UPDATE advertisements SET
-        title = ?, description = ?, contact_phone = ?, website_url = ?,
+        title = ?, description = ?, category = ?, contact_phone = ?, website_url = ?,
         instagram_url = ?, facebook_url = ?, other_social_url = ?, updated_at = ?
         WHERE id = ? AND owner_id = ?`,
       args: [
         input.title.trim(),
         input.message.trim(),
+        input.category || 'General Products & Services',
         input.contactPhone,
         (input.websiteUrl || '').trim(),
         (input.instagramUrl || '').trim(),
@@ -252,6 +373,26 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
     );
   }
   await batch(statements);
+
+  // A package change is only possible before payment, and updates the order
+  // snapshot together with its amount and reach target.
+  if (order && order.status !== 'successful' && selectedPackage && selectedPackage.code !== order.package_code) {
+    await run(
+      `UPDATE advertisement_orders
+          SET package_code = ?, package_name = ?, amount_kobo = ?, target_reach = ?,
+              status = 'pending', reference = NULL, updated_at = ?
+        WHERE id = ? AND status != 'successful'`,
+      [
+        selectedPackage.code,
+        selectedPackage.name,
+        Math.round(selectedPackage.price * 100),
+        selectedPackage.targetReach,
+        now,
+        order.id,
+      ],
+    );
+  }
+
   return getAd(ownerId, id);
 }
 
@@ -265,13 +406,22 @@ export async function transitionAd(ownerId: string, id: string, action: 'submit'
       throw new ApiError(409, 'Only advertisements that have not been submitted yet can be submitted.');
     }
     if (!ad.media_key) throw new ApiError(422, 'Upload an advertisement image before submitting.');
+    const order = await getOrderByAd(id);
+    if (!order || order.status !== 'successful') {
+      throw new ApiError(409, 'Complete payment before submitting this advertisement.');
+    }
     await transaction(async (tx) => {
       await tx.execute({
         sql: `UPDATE advertisements SET status = 'pending', updated_at = ?
           WHERE id = ? AND owner_id = ?`,
         args: [now, id, ownerId],
       });
-      await tx.execute(submissionInsertStatement(id, ownerId, now));
+      await tx.execute({
+        sql: `INSERT OR IGNORE INTO advertisement_submissions
+          (id, advertisement_id, owner_id, status, submitted_at, available_at, created_at, updated_at)
+          VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
+        args: [newId(), id, ownerId, now, now, now, now],
+      });
     });
   } else if (action === 'archive') {
     if (ad.submission_status === 'processing') {
@@ -293,6 +443,9 @@ export async function transitionAd(ownerId: string, id: string, action: 'submit'
         args: [now, now, id],
       });
     });
+    // Cancelling an unpaid campaign releases its order, so a later restart of
+    // the flow starts from a fresh payment attempt rather than a stale one.
+    await abandonOrder(id);
   } else {
     throw new ApiError(400, 'Unknown advertisement action.');
   }
@@ -305,6 +458,10 @@ export async function deleteAdvertisement(ownerId: string, id: string): Promise<
   if (!ad) throw new ApiError(404, 'Advertisement not found.');
   if (ad.submission_status === 'processing') {
     throw new ApiError(409, 'Distribution has started; this advertisement can no longer be deleted.');
+  }
+  const order = await getOrderByAd(id);
+  if (order) {
+    throw new ApiError(409, 'Campaigns with a payment record can be archived but not deleted, so their payment history is preserved.');
   }
   await transaction(async (tx) => {
     await tx.execute({ sql: 'DELETE FROM advertisement_submissions WHERE advertisement_id = ?', args: [id] });

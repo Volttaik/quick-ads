@@ -6,6 +6,8 @@ import { Button, Card, CardBody, Chip } from '@heroui/react';
 import { ArrowRight, Upload, Send, BarChart3, Check, MessageCircle, Users, Zap, ShieldCheck } from 'lucide-react';
 import Logo from '@/components/Logo';
 import SiteHeader from '@/components/SiteHeader';
+import { PackageArt } from '@/components/PackageArt';
+import { PACKAGES, formatNaira } from '@/lib/packages';
 
 const links = [['How it works', '#how'], ['Features', '#features'], ['Pricing', '#pricing']];
 const rise = { initial: { opacity: 0, y: 16 }, whileInView: { opacity: 1, y: 0 }, viewport: { once: true, margin: '-60px' }, transition: { duration: 0.5, ease: 'easeOut' as const } };
@@ -101,30 +103,33 @@ function Features() {
   );
 }
 
-const plans = [
-  { n: 'Starter', p: '₦2,000', d: '≈ 1,500 views', f: ['1 submitted ad', 'Standard review', 'Basic stats'] },
-  { n: 'Growth', p: '₦10,000', d: '≈ 9,000 views', f: ['5 submitted ads', 'Priority distribution', 'Full analytics', 'Announcements'], hot: true },
-  { n: 'Pro', p: '₦30,000', d: '≈ 30,000 views', f: ['Unlimited submissions', 'Nationwide reach', 'Priority review', 'Dedicated support'] },
-];
-
 function Pricing() {
   return (
     <section id="pricing" className="mx-auto max-w-7xl px-6 py-24">
-      <motion.div {...rise} className="text-center"><p className="text-sm font-medium text-primary">Pricing</p><h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Simple, pay-as-you-go budgets</h2><p className="mt-3 text-default-500">Top up your wallet. Spend only while ads run.</p></motion.div>
+      <motion.div {...rise} className="text-center"><p className="text-sm font-medium text-primary">Pricing</p><h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">One payment per campaign</h2><p className="mt-3 text-default-500">Choose a package, pay once with Paystack and Quick Ads distributes your advertisement. No subscription and no automatic renewal.</p></motion.div>
       <div className="mt-12 grid gap-5 md:grid-cols-3">
-        {plans.map((p, i) => (
-          <motion.div key={p.n} {...rise} transition={{ ...rise.transition, delay: i * 0.08 }}>
-            <Card shadow="sm" className={`h-full border ${p.hot ? 'border-primary ring-1 ring-primary' : 'border-default-200'}`}>
-              <CardBody className="gap-0 p-7">
-                <div className="flex items-center justify-between"><p className="font-semibold">{p.n}</p>{p.hot && <Chip size="sm" color="primary" variant="flat">Popular</Chip>}</div>
-                <p className="mt-4 text-4xl font-semibold tracking-tight">{p.p}</p><p className="text-sm text-default-500">{p.d}</p>
-                <ul className="mt-6 flex-1 space-y-2.5 text-sm">{p.f.map((x) => <li key={x} className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" />{x}</li>)}</ul>
-                <Button as={Link} href="/register" color={p.hot ? 'primary' : 'default'} variant={p.hot ? 'solid' : 'bordered'} className="mt-8 font-medium">Choose {p.n}</Button>
+        {PACKAGES.map((p, i) => (
+          <motion.div key={p.code} {...rise} transition={{ ...rise.transition, delay: i * 0.08 }}>
+            <Card shadow="sm" className={`relative h-full overflow-hidden border ${p.code === 'medium' ? 'border-primary ring-1 ring-primary' : 'border-default-200'}`}>
+              <PackageArt code={p.code} />
+              <CardBody className="relative z-10 gap-0 p-7">
+                <div className="flex items-center justify-between"><p className="font-semibold">{p.name}</p>{p.code === 'medium' && <Chip size="sm" color="primary" variant="flat">Popular</Chip>}</div>
+                <p className="mt-4 text-4xl font-semibold tracking-tight">{formatNaira(p.price)}</p>
+                <p className="text-sm font-medium text-primary">{p.targetReach}+ reach target</p>
+                <p className="text-xs text-default-500">Distributed gradually over {p.durationDays} days</p>
+                <p className="mt-2 text-sm text-default-500">{p.summary}</p>
+                <ul className="mt-6 flex-1 space-y-2.5 text-sm">
+                  {['One advertisement campaign', `${p.durationDays}-day scheduled distribution`, 'Daily delivery reporting in your dashboard'].map((feature) => (
+                    <li key={feature} className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" />{feature}</li>
+                  ))}
+                </ul>
+                <Button as={Link} href="/register" color={p.code === 'medium' ? 'primary' : 'default'} variant={p.code === 'medium' ? 'solid' : 'bordered'} className="mt-8 font-medium">Choose {p.name}</Button>
               </CardBody>
             </Card>
           </motion.div>
         ))}
       </div>
+      <p className="mt-6 text-center text-xs text-default-500">Reach figures are advertising targets based on the number of unique recipients the service can message. They are not guaranteed views.</p>
     </section>
   );
 }

@@ -11,7 +11,7 @@ export default function WalletPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow="Submission summary" title="Distribution overview" subtitle="Quick Ads handles review and WhatsApp distribution. Payment collection is not enabled in this deployment."
+      <PageHeader eyebrow="Campaign spending" title="Payments & distribution" subtitle="Each campaign is paid once. Paystack payments are verified on the server before distribution begins."
         image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/tehFF7T9YUDRwabVLHjzLK/img_gRUi6yXPAD61SmWJ.jpg" alt="Character holding coins" />} />
       <div className="grid gap-4 md:grid-cols-3">
         <Card shadow="none" className="bg-zinc-900 text-white md:col-span-2"><CardBody className="gap-1 p-6">
@@ -33,7 +33,7 @@ export default function WalletPage() {
               <Link key={ad.id} href={`/app/ads/${ad.id}`} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0 hover:opacity-80">
                 <p className="truncate text-sm font-medium">{ad.title}</p>
                 <div className="flex items-center gap-3">
-                  <span className="hidden text-xs text-default-500 sm:inline">{ad.distribution.sent ?? 0} sent</span>
+                  <span className="hidden text-xs text-default-500 sm:inline">{ad.package ? `${ad.package.name} · ` : ''}{ad.distribution.sent ?? 0} sent</span>
                   <StatusChip status={ad.submissionStatus} />
                 </div>
               </Link>
@@ -41,7 +41,7 @@ export default function WalletPage() {
           </div>
         )}
       </Panel>
-      <p className="text-xs text-default-500">Quick Ads does not collect card payments in this build. Add a payment provider before charging advertisers or allowing wallet top-ups.</p>
+      <p className="text-xs text-default-500">Quick Ads uses Paystack. There are no subscriptions, recurring charges or automatic renewals — a package purchase covers one advertising campaign.</p>
     </div>
   );
 }

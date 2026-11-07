@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ApiError, errorResponse, json } from '@/lib/api';
 import { verifyInternalRequest } from '@/lib/security/hmac';
 import { syncGroups } from '@/lib/db/audience';
+import { getWhatsAppSettings } from '@/lib/db/whatsapp-settings';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,7 +25,8 @@ export async function POST(request: NextRequest) {
     verifyInternalRequest(request, rawBody);
     const parsed = schema.safeParse(JSON.parse(rawBody || '{}'));
     if (!parsed.success) throw new ApiError(422, 'A valid group list is required.');
-    return json({ groups: await syncGroups(parsed.data.groups) });
+    const settings = await getWhatsAppSettings();
+    return json({ groups: await syncGroups(parsed.data.groups, { autoApprove: settings.autoApprove }) });
   } catch (error) {
     return errorResponse(error);
   }

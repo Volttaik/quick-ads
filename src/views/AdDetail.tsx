@@ -2,20 +2,39 @@
 
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Edit2, Send, Trash2, CheckCircle2, AlertTriangle, Eye, Inbox } from 'lucide-react';
+import { ArrowLeft, Edit2, Trash2, CheckCircle2, AlertTriangle, Eye, Inbox, CreditCard, Users, Target } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from '@heroui/react';
-import { PageHeader, Panel, StatCard, StatusChip, Thumb, DistributionStats } from '@/components/ui';
+import { Button, Chip, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from '@heroui/react';
+import { PageHeader, Panel, StatCard, StatusChip, Thumb } from '@/components/ui';
+import { CampaignReport } from '@/components/CampaignReport';
 import { compact, useStore } from '@/lib/store';
+import { PACKAGES, formatNaira, type PackageCode } from '@/lib/packages';
+import type { PaymentStatus } from '@/lib/types';
+
+const paymentLabels: Record<PaymentStatus, string> = {
+  pending: 'Awaiting payment',
+  successful: 'Payment successful',
+  failed: 'Payment failed',
+  abandoned: 'Payment abandoned',
+};
+
+const paymentColors: Record<PaymentStatus, 'success' | 'warning' | 'danger' | 'default'> = {
+  pending: 'warning',
+  successful: 'success',
+  failed: 'danger',
+  abandoned: 'default',
+};
 
 export default function AdDetail() {
   const params = useParams<{ id: string }>();
   const id = params?.id;
   const router = useRouter();
-  const { ads, adAction, deleteAd, loading, adsLoaded, loadError, refresh } = useStore();
+  const { ads, adAction, deleteAd, startPayment, loading, adsLoaded, loadError, refresh } = useStore();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [packageOpen, setPackageOpen] = useState(false);
+  const [packageChoice, setPackageChoice] = useState<PackageCode>('small');
   const ad = ads.find((item) => item.id === id);
 
   // A failed list request must read as an error with a retry — not as a
@@ -35,14 +54,18 @@ export default function AdDetail() {
   if (!ad && (!adsLoaded || loading)) return <div className="py-20 text-center text-sm text-default-500">Loading advertisement…</div>;
   if (!ad) return <div className="py-20 text-center"><p className="text-default-500">Ad not found.</p><Button as="a" href="/app/ads" className="mt-4">Back to ads</Button></div>;
 
-  const submit = async () => {
+  const pay = async (code?: PackageCode) => {
+    const selected = code || (ad.package?.code as PackageCode | undefined);
+    if (!selected) {
+      setPackageOpen(true);
+      return;
+    }
     setBusy(true);
     try {
-      await adAction(ad.id, 'submit');
-      toast.success('Advertisement submitted. Quick Ads will handle distribution.');
+      const payment = await startPayment(ad.id, selected);
+      window.location.assign(payment.authorizationUrl);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not submit the advertisement.');
-    } finally {
+      toast.error(error instanceof Error ? error.message : 'Could not start the payment.');
       setBusy(false);
     }
   };
@@ -73,10 +96,14 @@ export default function AdDetail() {
   };
 
   const isDraft = ad.submissionStatus === 'draft';
-  const canEdit = isDraft || ad.submissionStatus === 'pending';
-  const canArchive = isDraft || ad.submissionStatus === 'pending' || ad.submissionStatus === 'failed';
-  const canDelete = ad.submissionStatus !== 'processing' && ad.submissionStatus !== 'published';
+  const awaitingPayment = ad.submissionStatus === 'awaiting_payment';
+  const legacyCampaign = !ad.package && ad.paymentStatus === null && !isDraft && !awaitingPayment;
+  const unpaid = ad.paymentStatus !== 'successful' && !legacyCampaign;
+  const canEdit = isDraft || awaitingPayment || (ad.paymentStatus === null && ad.submissionStatus === 'pending');
+  const canArchive = isDraft || awaitingPayment || ad.submissionStatus === 'pending' || ad.submissionStatus === 'failed';
+  const canDelete = ad.submissionStatus !== 'processing' && ad.submissionStatus !== 'published' && !ad.package;
   const failed = Number(ad.distribution.failed) || 0;
+  const uniqueReached = Number(ad.distribution.uniqueReached ?? ad.reachedCount) || 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -87,10 +114,15 @@ export default function AdDetail() {
           {ad.mediaUrl ? <img src={ad.mediaUrl} alt={ad.title} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-default-300"><Thumb ad={ad} className="h-full w-full" fit="contain" /></div>}
         </div>
         <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <StatusChip status={ad.submissionStatus} />
             {isDraft && (
-              <Button size="sm" variant="bordered" startContent={<Send className="h-4 w-4" />} onPress={() => void submit()}>Submit advertisement</Button>
+              <Button size="sm" variant="bordered" startContent={<CreditCard className="h-4 w-4" />} onPress={() => setPackageOpen(true)}>Choose package &amp; pay</Button>
+            )}
+            {awaitingPayment && (
+              <Button size="sm" color="primary" className="font-medium" isLoading={busy} startContent={<CreditCard className="h-4 w-4" />} onPress={() => void pay()}>
+                {ad.paymentStatus === 'failed' || ad.paymentStatus === 'abandoned' ? 'Retry payment' : 'Complete payment'}
+              </Button>
             )}
             {canArchive && !isDraft && (
               <Button size="sm" variant="light" onPress={() => void archive()}>Archive</Button>
@@ -118,21 +150,87 @@ export default function AdDetail() {
         </div>
       </div>
 
+      <Panel title="Campaign & payment">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <p className="text-xs uppercase tracking-wide text-default-500">Package</p>
+            <p className="mt-1 font-semibold">{ad.package?.name || 'Not selected'}</p>
+            {ad.package && <p className="text-xs text-default-500">{ad.package.targetReach}+ reach target · {ad.package.durationDays}-day distribution</p>}
+          </div>
+          <div>
+            <p className="text-xs uppercase tracking-wide text-default-500">Amount</p>
+            <p className="mt-1 font-semibold">{ad.package ? formatNaira(ad.package.price) : '—'}</p>
+            <p className="text-xs text-default-500">{ad.package ? 'One-time payment' : 'No charge'}</p>
+          </div>
+          <div>
+            <p className="text-xs uppercase tracking-wide text-default-500">Payment</p>
+            <div className="mt-1.5">
+              {ad.paymentStatus ? (
+                <Chip size="sm" variant="flat" color={paymentColors[ad.paymentStatus]} className="capitalize">
+                  {paymentLabels[ad.paymentStatus]}
+                </Chip>
+              ) : (
+                <span className="text-sm text-default-500">Legacy campaign — no payment record</span>
+              )}
+            </div>
+            {ad.paidAt && <p className="mt-1 text-xs text-default-500">Verified {new Date(ad.paidAt).toLocaleDateString()}</p>}
+          </div>
+          <div>
+            <p className="text-xs uppercase tracking-wide text-default-500">Reference</p>
+            <p className="mt-1 truncate font-mono text-xs">{ad.paymentReference || '—'}</p>
+            {unpaid && !isDraft && (
+              <Button size="sm" variant="bordered" className="mt-2 font-medium" isLoading={busy} onPress={() => void pay()}>
+                {ad.paymentStatus === 'failed' || ad.paymentStatus === 'abandoned' ? 'Retry payment' : 'Pay now'}
+              </Button>
+            )}
+          </div>
+        </div>
+        <p className="mt-4 text-xs text-default-500">
+          Quick Ads verifies every payment with Paystack on the server before the advertisement can be distributed. Payment success unlocks the campaign; it does not guarantee a particular number of views.
+        </p>
+      </Panel>
+
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard icon={<Inbox className="h-4 w-4" />} label="Messages sent" value={compact(ad.sentCount)} />
         <StatCard icon={<CheckCircle2 className="h-4 w-4" />} label="Confirmed deliveries" value={compact(ad.deliveredCount)} />
-        <StatCard icon={<Eye className="h-4 w-4" />} label="Read receipts" value={compact(ad.readCount)} />
+        <StatCard icon={<Users className="h-4 w-4" />} label="Unique recipients" value={compact(uniqueReached)} />
         <StatCard icon={<AlertTriangle className="h-4 w-4" />} label="Failed" value={compact(failed)} />
       </div>
 
-      <Panel title="Distribution">
-        <p className="text-sm text-default-500">Quick Ads bot uses the centrally connected WhatsApp account to distribute this advertisement. You do not select recipients, groups or campaigns.</p>
-        <DistributionStats summary={ad.distribution} />
+      <Panel title="Campaign report">
+        <CampaignReport ad={ad} />
       </Panel>
+
+      <Modal isOpen={packageOpen} onOpenChange={setPackageOpen} size="lg">
+        <ModalContent>{(close) => <>
+          <ModalHeader>Choose an advertising package</ModalHeader>
+          <ModalBody>
+            <p className="text-sm text-default-500">One payment per campaign. No subscription or recurring billing.</p>
+            <div className="mt-2 grid gap-3 sm:grid-cols-3">
+              {PACKAGES.map((item) => (
+                <button
+                  key={item.code}
+                  type="button"
+                  onClick={() => setPackageChoice(item.code)}
+                  className={`rounded-large border p-4 text-left ${packageChoice === item.code ? 'border-primary bg-orange-50/60 ring-1 ring-primary' : 'border-default-200'}`}
+                >
+                  <p className="text-sm font-semibold">{item.name}</p>
+                  <p className="mt-1 text-xl font-semibold">{formatNaira(item.price)}</p>
+                  <p className="text-xs font-medium text-primary">{item.targetReach}+ reach target</p>
+                </button>
+              ))}
+            </div>
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="light" onPress={close}>Cancel</Button>
+            <Button color="primary" className="font-medium" isLoading={busy} onPress={() => { setPackageOpen(false); void pay(packageChoice); }}>Continue to payment</Button>
+          </ModalFooter>
+        </>}</ModalContent>
+      </Modal>
 
       <Modal isOpen={confirm} onOpenChange={setConfirm} size="sm">
         <ModalContent>{(close) => <>
-          <ModalHeader>Delete this advertisement?</ModalHeader><ModalBody><p className="text-sm text-default-500">This removes the advertisement and its submission record. This cannot be undone.</p></ModalBody>
+          <ModalHeader>Delete this advertisement?</ModalHeader><ModalBody><p className="text-sm text-default-500">This removes the advertisement and its submission record. Paid campaigns can only be archived so the payment record is preserved.</p></ModalBody>
           <ModalFooter><Button variant="light" onPress={close}>Cancel</Button><Button color="danger" isLoading={busy} onPress={() => void remove()}>Delete</Button></ModalFooter>
         </>}</ModalContent>
       </Modal>

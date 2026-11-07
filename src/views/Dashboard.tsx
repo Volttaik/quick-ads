@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { AlertTriangle, Clock, Plus, Megaphone, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, Clock, Plus, Megaphone, CheckCircle2, CreditCard } from 'lucide-react';
 import { Avatar, Button } from '@heroui/react';
 import ViewsChart from '@/components/ViewsChart';
 import QuickAdsBanner from '@/components/QuickAdsBanner';
@@ -24,9 +24,10 @@ export default function Dashboard() {
         actions={<Button as={Link} href="/app/create" color="primary" size="sm" startContent={<Plus className="h-4 w-4" />} className="font-medium">New advertisement</Button>} />
 
       <FadeIn delay={0.05}>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-5">
           <StatCard icon={<Megaphone />} label="Total submitted" value={String(stats?.totalAds ?? 0)} />
-          <StatCard icon={<Clock />} label="Pending" value={String((stats?.pendingAds ?? 0) + (stats?.processingAds ?? 0))} />
+          <StatCard icon={<CreditCard />} label="Awaiting payment" value={String(stats?.awaitingPaymentAds ?? 0)} />
+          <StatCard icon={<Clock />} label="In progress" value={String((stats?.pendingAds ?? 0) + (stats?.processingAds ?? 0))} />
           <StatCard icon={<CheckCircle2 />} label="Published" value={String(stats?.publishedAds ?? 0)} />
           <StatCard icon={<AlertTriangle />} label="Needs attention" value={String(stats?.failedAds ?? 0)} />
         </div>

@@ -5,7 +5,7 @@ import { listAds } from '@/lib/db/ads';
 import type { DashboardStats } from '@/lib/types';
 
 export async function getDashboardStats(ownerId: string): Promise<DashboardStats> {
-  const [counts, deliveryTotals, activityRows, ads] = await Promise.all([
+  const [counts, awaitingPayment, deliveryTotals, activityRows, ads] = await Promise.all([
     one<{
       total: number;
       pending: number;
@@ -23,6 +23,13 @@ export async function getDashboardStats(ownerId: string): Promise<DashboardStats
        FROM advertisements a
        LEFT JOIN advertisement_submissions s ON s.advertisement_id = a.id
        WHERE a.owner_id = ? AND a.status != 'archived'`,
+      [ownerId],
+    ),
+    one<{ awaiting: number }>(
+      `SELECT COUNT(*) AS awaiting
+         FROM advertisements a
+         JOIN advertisement_orders o ON o.advertisement_id = a.id
+        WHERE a.owner_id = ? AND a.status != 'archived' AND o.status != 'successful'`,
       [ownerId],
     ),
     one<{ sent: number; delivered: number; read: number; status_views: number }>(
@@ -77,6 +84,7 @@ export async function getDashboardStats(ownerId: string): Promise<DashboardStats
     publishedAds: Number(counts?.published) || 0,
     failedAds: Number(counts?.failed) || 0,
     cancelledAds: Number(counts?.cancelled) || 0,
+    awaitingPaymentAds: Number(awaitingPayment?.awaiting) || 0,
     totalSent,
     totalDelivered,
     totalRead,

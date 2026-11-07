@@ -2,8 +2,10 @@ import 'server-only';
 
 import { ApiError } from '@/lib/api';
 import { all, isoNow, newId, one, run } from '@/lib/db/client';
+import { getWhatsAppSettings } from '@/lib/db/whatsapp-settings';
 
 export type AudienceStatus = 'pending' | 'subscribed' | 'unsubscribed';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 export type AudienceRow = {
   id: string;
@@ -12,11 +14,15 @@ export type AudienceRow = {
   display_name: string;
   consent_source: string;
   consent_status: AudienceStatus;
+  approval_status: ApprovalStatus;
+  approved_at: string | null;
   subscribed_at: string | null;
   unsubscribed_at: string | null;
   last_interaction_at: string | null;
   last_advertisement_id: string | null;
   welcome_sent_at: string | null;
+  profile_picture_url: string;
+  profile_synced_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -27,6 +33,7 @@ export type AudienceGroupRow = {
   name: string;
   member_count: number | null;
   status: 'joined' | 'left' | 'restricted' | 'invalid';
+  approval_status: ApprovalStatus;
   authorized: number;
   allows_promotions: number;
   last_seen_at: string | null;
@@ -44,7 +51,11 @@ export function serializeAudience(row: AudienceRow) {
     phone: row.phone,
     whatsappId: row.whatsapp_id || '',
     displayName: row.display_name || '',
+    profilePictureUrl: row.profile_picture_url || '',
+    profileSyncedAt: row.profile_synced_at,
     consentStatus: row.consent_status,
+    approvalStatus: row.approval_status,
+    approvedAt: row.approved_at,
     consentSource: row.consent_source,
     subscribedAt: row.subscribed_at,
     unsubscribedAt: row.unsubscribed_at,
@@ -60,6 +71,7 @@ export function serializeGroup(row: AudienceGroupRow) {
     name: row.name || '',
     memberCount: row.member_count === null ? null : Number(row.member_count),
     status: row.status,
+    approvalStatus: row.approval_status,
     authorized: Boolean(row.authorized),
     allowsPromotions: Boolean(row.allows_promotions),
     lastSeenAt: row.last_seen_at,
@@ -89,40 +101,99 @@ export async function optInAudience(input: {
   const displayName = String(input.displayName || '').slice(0, 120);
   const source = String(input.source || 'inbound_message').slice(0, 60);
   const now = isoNow();
+  const settings = await getWhatsAppSettings();
 
   const existing = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE phone = ?', [phone]);
   if (existing) {
+    // An existing approval is never revoked by a new inbound message. A
+    // rejected or pending request becomes approved only when Auto Approve is
+    // on; otherwise it stays in the pending queue for the owner.
+    const nextApproval: ApprovalStatus =
+      existing.approval_status === 'approved' || settings.autoApprove ? 'approved' : 'pending';
+    const approvedAt = nextApproval === 'approved' ? existing.approved_at || now : existing.approved_at;
     await run(
       `UPDATE whatsapp_audience SET
         whatsapp_id = CASE WHEN ? = '' THEN whatsapp_id ELSE ? END,
         display_name = CASE WHEN ? = '' THEN display_name ELSE ? END,
         consent_status = 'subscribed',
+        approval_status = ?,
+        approved_at = ?,
         consent_source = ?,
         subscribed_at = COALESCE(subscribed_at, ?),
         unsubscribed_at = NULL,
         last_interaction_at = ?,
         updated_at = ?
       WHERE id = ?`,
-      [whatsappId, whatsappId, displayName, displayName, source, now, now, now, existing.id],
+      [
+        whatsappId,
+        whatsappId,
+        displayName,
+        displayName,
+        nextApproval,
+        approvedAt,
+        source,
+        now,
+        now,
+        now,
+        existing.id,
+      ],
     );
     const updated = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE id = ?', [existing.id]);
     return {
       recipient: serializeAudience(updated || existing),
       alreadySubscribed: existing.consent_status === 'subscribed',
       welcomeNeeded: !existing.welcome_sent_at,
+      approvalStatus: nextApproval,
+      autoApproved: settings.autoApprove && nextApproval === 'approved',
     };
   }
 
+  const approvalStatus: ApprovalStatus = settings.autoApprove ? 'approved' : 'pending';
+  const approvedAt = approvalStatus === 'approved' ? now : null;
   const id = newId();
   await run(
     `INSERT INTO whatsapp_audience
       (id, phone, whatsapp_id, display_name, consent_source, consent_status,
-       subscribed_at, last_interaction_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'subscribed', ?, ?, ?, ?)`,
-    [id, phone, whatsappId, displayName, source, now, now, now, now],
+       approval_status, approved_at, subscribed_at, last_interaction_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'subscribed', ?, ?, ?, ?, ?, ?)`,
+    [id, phone, whatsappId, displayName, source, approvalStatus, approvedAt, now, now, now, now],
   );
   const inserted = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE id = ?', [id]);
-  return { recipient: serializeAudience(inserted!), alreadySubscribed: false, welcomeNeeded: true };
+  return {
+    recipient: serializeAudience(inserted!),
+    alreadySubscribed: false,
+    welcomeNeeded: true,
+    approvalStatus,
+    autoApproved: approvalStatus === 'approved',
+  };
+}
+
+/**
+ * Caches the WhatsApp profile metadata the bot is permitted to read. A profile
+ * that WhatsApp does not expose is cached as empty with a sync timestamp, so
+ * the bot does not hammer the API on every batch. This never creates consent.
+ */
+export async function updateAudienceProfile(input: {
+  phone: string;
+  displayName?: string;
+  profilePictureUrl?: string;
+}) {
+  const phone = normalizeAudiencePhone(input.phone);
+  if (!/^[1-9]\d{7,14}$/.test(phone)) throw new ApiError(422, 'A valid phone number is required.');
+  const existing = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE phone = ?', [phone]);
+  if (!existing) return { updated: false, recipient: null };
+  const now = isoNow();
+  const displayName = String(input.displayName || '').trim().slice(0, 120);
+  const picture = String(input.profilePictureUrl || '').trim().slice(0, 1000);
+  await run(
+    `UPDATE whatsapp_audience
+        SET display_name = CASE WHEN ? = '' THEN display_name ELSE ? END,
+            profile_picture_url = ?, profile_synced_at = ?, updated_at = ?
+      WHERE id = ?`,
+    [displayName, displayName, picture, now, now, existing.id],
+  );
+  const updated = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE id = ?', [existing.id]);
+  return { updated: true, recipient: serializeAudience(updated || existing) };
 }
 
 export async function touchAudienceInteraction(phone: string) {
@@ -177,7 +248,7 @@ export async function markWelcomeSent(phone: string) {
 export async function listSubscribedAudience(limit = 1000) {
   const rows = await all<AudienceRow>(
     `SELECT * FROM whatsapp_audience
-      WHERE consent_status = 'subscribed'
+      WHERE consent_status = 'subscribed' AND approval_status = 'approved'
       ORDER BY COALESCE(subscribed_at, created_at) ASC
       LIMIT ?`,
     [Math.min(Math.max(Math.trunc(limit) || 1000, 1), 5000)],
@@ -189,7 +260,18 @@ export async function audienceCounts() {
   const rows = await all<{ consent_status: string; total: number }>(
     'SELECT consent_status, COUNT(*) AS total FROM whatsapp_audience GROUP BY consent_status',
   );
-  const counts = { total: 0, subscribed: 0, pending: 0, unsubscribed: 0 };
+  const approvalRows = await all<{ approval_status: string; total: number }>(
+    'SELECT approval_status, COUNT(*) AS total FROM whatsapp_audience GROUP BY approval_status',
+  );
+  const counts = {
+    total: 0,
+    subscribed: 0,
+    pending: 0,
+    unsubscribed: 0,
+    approved: 0,
+    approvalPending: 0,
+    rejected: 0,
+  };
   for (const row of rows) {
     const value = Number(row.total) || 0;
     counts.total += value;
@@ -197,18 +279,53 @@ export async function audienceCounts() {
     else if (row.consent_status === 'pending') counts.pending = value;
     else if (row.consent_status === 'unsubscribed') counts.unsubscribed = value;
   }
+  for (const row of approvalRows) {
+    const value = Number(row.total) || 0;
+    if (row.approval_status === 'approved') counts.approved = value;
+    else if (row.approval_status === 'pending') counts.approvalPending = value;
+    else if (row.approval_status === 'rejected') counts.rejected = value;
+  }
   return counts;
 }
 
-export async function listAudience(status?: string) {
-  const allowed = new Set(['pending', 'subscribed', 'unsubscribed']);
-  const rows = allowed.has(String(status))
-    ? await all<AudienceRow>(
-        'SELECT * FROM whatsapp_audience WHERE consent_status = ? ORDER BY created_at DESC LIMIT 1000',
-        [String(status)],
-      )
-    : await all<AudienceRow>('SELECT * FROM whatsapp_audience ORDER BY created_at DESC LIMIT 1000');
+export async function listAudience(status?: string, approval?: string) {
+  const consents = new Set(['pending', 'subscribed', 'unsubscribed']);
+  const approvals = new Set(['pending', 'approved', 'rejected']);
+  const conditions: string[] = [];
+  const args: string[] = [];
+  if (consents.has(String(status))) {
+    conditions.push('consent_status = ?');
+    args.push(String(status));
+  }
+  if (approvals.has(String(approval))) {
+    conditions.push('approval_status = ?');
+    args.push(String(approval));
+  }
+  const rows = await all<AudienceRow>(
+    `SELECT * FROM whatsapp_audience${conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''}
+      ORDER BY created_at DESC LIMIT 1000`,
+    args,
+  );
   return rows.map(serializeAudience);
+}
+
+/** Owner decision on a recipient request. */
+export async function approveAudience(phone: string, approve: boolean) {
+  const normalized = assertPhone(phone);
+  const existing = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE phone = ?', [
+    normalized,
+  ]);
+  if (!existing) throw new ApiError(404, 'That recipient has not contacted the service yet.');
+  const approvalStatus: ApprovalStatus = approve ? 'approved' : 'rejected';
+  const now = isoNow();
+  await run(
+    `UPDATE whatsapp_audience
+        SET approval_status = ?, approved_at = COALESCE(approved_at, ?), updated_at = ?
+      WHERE id = ?`,
+    [approvalStatus, approve ? now : null, now, existing.id],
+  );
+  const updated = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE id = ?', [existing.id]);
+  return { recipient: serializeAudience(updated!), approvalStatus };
 }
 
 /**
@@ -236,6 +353,7 @@ export async function syncGroups(
     authorized?: boolean;
     allowsPromotions?: boolean;
   }>,
+  options: { autoApprove?: boolean } = {},
 ) {
   const now = isoNow();
   const seen: string[] = [];
@@ -250,29 +368,50 @@ export async function syncGroups(
       [jid],
     );
     if (existing) {
-      // Authorization is owner-controlled. A group already authorized by the
-      // owner keeps that state; a group found again after a restart does not
-      // become authorized merely because it was rediscovered.
-      const authorized = group.authorized === true ? 1 : existing.authorized;
-      const allows = group.allowsPromotions === true ? 1 : existing.allows_promotions;
+      // Authorization is owner-controlled. A rejected group stays rejected.
+      // A pending group becomes eligible automatically only when Auto Approve
+      // is on and WhatsApp's group permissions actually allow the bot to post.
+      let authorized = existing.authorized;
+      let approval = existing.approval_status;
+      if (group.authorized === true) {
+        authorized = 1;
+        approval = 'approved';
+      } else if (existing.approval_status === 'rejected') {
+        authorized = 0;
+      } else if (existing.approval_status === 'approved') {
+        // A group that was approved before, then left and re-added, becomes
+        // usable again while Auto Approve is on. Explicit rejection sets the
+        // status to rejected and is handled above, so it stays off.
+        authorized =
+          existing.status === 'left' && options.autoApprove && group.allowsPromotions === true
+            ? 1
+            : existing.authorized;
+      } else if (options.autoApprove && group.allowsPromotions === true) {
+        authorized = 1;
+        approval = 'approved';
+      }
+      const allows =
+        group.allowsPromotions === true ? 1 : group.allowsPromotions === false ? 0 : existing.allows_promotions;
       await run(
         `UPDATE whatsapp_broadcast_groups SET name = ?, member_count = ?, status = 'joined',
-                authorized = ?, allows_promotions = ?, last_seen_at = ?, updated_at = ?
+                authorized = ?, approval_status = ?, allows_promotions = ?, last_seen_at = ?, updated_at = ?
           WHERE id = ?`,
-        [name || existing.name, memberCount, authorized, allows, now, now, existing.id],
+        [name || existing.name, memberCount, authorized, approval, allows, now, now, existing.id],
       );
     } else {
+      const authorized = group.authorized === true || (options.autoApprove && group.allowsPromotions === true);
       await run(
         `INSERT INTO whatsapp_broadcast_groups
-          (id, whatsapp_group_id, name, member_count, status, authorized, allows_promotions,
-           last_seen_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'joined', ?, ?, ?, ?, ?)`,
+          (id, whatsapp_group_id, name, member_count, status, authorized, approval_status,
+           allows_promotions, last_seen_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'joined', ?, ?, ?, ?, ?, ?)`,
         [
           newId(),
           jid,
           name,
           memberCount,
-          group.authorized === true ? 1 : 0,
+          authorized ? 1 : 0,
+          authorized ? 'approved' : 'pending',
           group.allowsPromotions === true ? 1 : 0,
           now,
           now,
@@ -303,7 +442,8 @@ export async function listGroups(onlyAuthorized = false) {
   const rows = onlyAuthorized
     ? await all<AudienceGroupRow>(
         `SELECT * FROM whatsapp_broadcast_groups
-          WHERE status = 'joined' AND authorized = 1 AND allows_promotions = 1
+          WHERE status = 'joined' AND authorized = 1 AND approval_status = 'approved'
+            AND allows_promotions = 1
           ORDER BY name ASC`,
       )
     : await all<AudienceGroupRow>('SELECT * FROM whatsapp_broadcast_groups ORDER BY name ASC');
@@ -323,9 +463,12 @@ export async function authorizeGroup(
   if (!existing) throw new ApiError(404, 'That group has not been discovered by the service yet.');
   const authorized = input.authorized === undefined ? existing.authorized : input.authorized ? 1 : 0;
   const allows = input.allowsPromotions === undefined ? existing.allows_promotions : input.allowsPromotions ? 1 : 0;
+  const approval = input.authorized === undefined ? existing.approval_status : authorized ? 'approved' : 'rejected';
   await run(
-    'UPDATE whatsapp_broadcast_groups SET authorized = ?, allows_promotions = ?, updated_at = ? WHERE id = ?',
-    [authorized, allows, isoNow(), existing.id],
+    `UPDATE whatsapp_broadcast_groups
+        SET authorized = ?, approval_status = ?, allows_promotions = ?, updated_at = ?
+      WHERE id = ?`,
+    [authorized, approval, allows, isoNow(), existing.id],
   );
   const updated = await one<AudienceGroupRow>('SELECT * FROM whatsapp_broadcast_groups WHERE id = ?', [existing.id]);
   return serializeGroup(updated!);

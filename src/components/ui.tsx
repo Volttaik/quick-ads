@@ -4,7 +4,7 @@ import { Card, CardBody, CardHeader, Chip } from '@heroui/react';
 import { Star, Play, Send } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { cn } from '@/lib/utils';
-import type { Ad, AdStatus, SubmissionDestination, SubmissionSummary } from '@/lib/types';
+import type { Ad, AdStatus } from '@/lib/types';
 import { compact } from '@/lib/store';
 
 export function PageHeader({ eyebrow, title, subtitle, image, actions }: { eyebrow?: string; title: string; subtitle?: string; image?: ReactNode; actions?: ReactNode }) {
@@ -34,11 +34,11 @@ export function StatCard({ icon, label, value, delta }: { icon: ReactNode; label
 }
 
 const statusColor: Record<AdStatus, 'success' | 'warning' | 'primary' | 'default' | 'danger'> = {
-  draft: 'default', pending: 'primary', processing: 'warning',
+  draft: 'default', awaiting_payment: 'warning', pending: 'primary', processing: 'warning',
   published: 'success', failed: 'danger', cancelled: 'default',
 };
 export function StatusChip({ status }: { status: AdStatus }) {
-  return <Chip size="sm" variant="flat" color={statusColor[status]} className="capitalize">{status}</Chip>;
+  return <Chip size="sm" variant="flat" color={statusColor[status]} className="capitalize">{status.replace(/_/g, ' ')}</Chip>;
 }
 
 export function Thumb({ ad, className, fit = 'cover' }: { ad: Ad; className?: string; fit?: 'cover' | 'contain' }) {
@@ -67,6 +67,9 @@ export function AdCard({ ad }: { ad: Ad }) {
           <div className="flex items-center justify-between"><span className="text-xs text-default-500">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : 'Not submitted'}</span><StatusChip status={ad.submissionStatus} /></div>
           <p className="truncate font-medium">{ad.title}</p>
           <p className="line-clamp-2 text-sm text-default-500">{ad.message}</p>
+          {ad.campaign && ad.campaign.targetReach > 0 && (
+            <p className="text-xs text-default-500">{compact(ad.campaign.uniqueReached)} / {compact(ad.campaign.targetReach)} recipients · {compact(ad.sentToday)} today</p>
+          )}
           <div className="mt-2 flex gap-4 text-xs text-default-500">
             <span className="flex items-center gap-1"><Send className="h-3.5 w-3.5" />{compact(ad.sentCount)} sent</span>
             {ad.reachedCount > 0 && <span className="ml-auto">{compact(ad.reachedCount)} reached</span>}
@@ -74,32 +77,6 @@ export function AdCard({ ad }: { ad: Ad }) {
         </CardBody>
       </Card>
     </motion.div>
-  );
-}
-
-export function DistributionStats({ summary }: { summary: SubmissionSummary }) {
-  const destinations: SubmissionDestination[] = summary.destinations || [];
-  if (destinations.length === 0) {
-    return <p className="mt-3 py-8 text-center text-sm text-default-500">No distribution records yet.</p>;
-  }
-  return (
-    <div className="mt-3 flex flex-col divide-y divide-default-100">
-      {destinations.map((destination, index) => (
-        <div key={`${destination.address}-${index}`} className="flex flex-wrap items-center gap-2 py-2 text-sm">
-          <span className="capitalize text-default-500">{destination.type}</span>
-          <span className="truncate font-medium">{destination.address}</span>
-          <Chip
-            size="sm"
-            variant="flat"
-            color={destination.status === 'failed' ? 'danger' : destination.status === 'skipped' ? 'default' : 'success'}
-            className="ml-auto capitalize"
-          >
-            {destination.status}
-          </Chip>
-          {destination.error && <p className="w-full text-xs text-danger-500">{destination.error}</p>}
-        </div>
-      ))}
-    </div>
   );
 }
 

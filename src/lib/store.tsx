@@ -26,6 +26,10 @@ type Store = {
   updateAd: (id: string, input: AdInput) => Promise<Ad>;
   deleteAd: (id: string) => Promise<void>;
   adAction: (id: string, action: 'submit' | 'archive') => Promise<Ad>;
+  startPayment: (
+    id: string,
+    packageCode?: 'small' | 'medium' | 'mega',
+  ) => Promise<{ authorizationUrl: string; reference: string }>;
   updateProfile: (input: Record<string, unknown>) => Promise<void>;
   replyReview: (id: string, reply: string) => Promise<void>;
   markRead: (id: string) => Promise<void>;
@@ -219,6 +223,16 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
     return data.ad;
   }, [settleStats]);
 
+  const startPayment = useCallback(async (id: string, packageCode?: 'small' | 'medium' | 'mega') => {
+    const data = await api<{
+      payment: { authorizationUrl: string; reference: string; amount: number; currency: string };
+    }>('/api/payments/initialize', {
+      method: 'POST',
+      body: JSON.stringify({ adId: id, ...(packageCode ? { packageCode } : {}) }),
+    });
+    return data.payment;
+  }, []);
+
   const updateProfile = useCallback(async (input: Record<string, unknown>) => {
     const data = await api<{ user: Profile }>('/api/profile', { method: 'PATCH', body: JSON.stringify(input) });
     setProfile(data.user);
@@ -275,6 +289,7 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
       updateAd,
       deleteAd,
       adAction,
+      startPayment,
       updateProfile,
       replyReview,
       markRead,
@@ -299,6 +314,7 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
       updateAd,
       deleteAd,
       adAction,
+      startPayment,
       updateProfile,
       replyReview,
       markRead,
@@ -326,6 +342,7 @@ export const groupedAds = (ads: Ad[]) => {
     ['pending', [] as Ad[]],
     ['failed', [] as Ad[]],
     ['cancelled', [] as Ad[]],
+    ['awaiting_payment', [] as Ad[]],
     ['draft', [] as Ad[]],
   ]);
   for (const ad of ads) {

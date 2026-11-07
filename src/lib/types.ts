@@ -1,4 +1,13 @@
-export type AdStatus = 'pending' | 'processing' | 'published' | 'failed' | 'cancelled' | 'draft';
+export type AdStatus =
+  | 'awaiting_payment'
+  | 'pending'
+  | 'processing'
+  | 'published'
+  | 'failed'
+  | 'cancelled'
+  | 'draft';
+
+export type PaymentStatus = 'pending' | 'successful' | 'failed' | 'abandoned';
 
 export type SubmissionStatus = AdStatus;
 
@@ -19,7 +28,84 @@ export type SubmissionSummary = {
   reached?: number;
   failed?: number;
   skipped?: number;
-  destinations?: SubmissionDestination[];
+  /** Package distribution target for this campaign, when one applies. */
+  target?: number;
+  /** Unique recipients actually reached by the service. */
+  uniqueReached?: number;
+  /** Target minus genuine unique reach; recorded, never invented. */
+  shortfall?: number;
+};
+
+export type CampaignStatus =
+  | 'scheduled'
+  | 'active'
+  | 'completed'
+  | 'expired'
+  | 'failed'
+  | 'cancelled';
+
+/** Compact campaign numbers shown on an advertisement card. */
+export type AdCampaign = {
+  status: CampaignStatus | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  durationDays: number;
+  targetReach: number;
+  uniqueReached: number;
+  remaining: number;
+  sentToday: number;
+  progress: number;
+  shortfall: number;
+};
+
+export type CampaignRecipient = {
+  name: string;
+  avatarUrl: string;
+  status: 'sent' | 'delivered' | 'read' | 'failed' | 'skipped';
+  sentAt: string | null;
+  deliveredAt: string | null;
+  readAt: string | null;
+};
+
+export type CampaignDay = {
+  date: string;
+  label: string;
+  sent: number;
+  delivered: number;
+  read: number;
+  clicks: number;
+};
+
+export type CampaignTimelineEvent = {
+  type: string;
+  at: string;
+  title: string;
+  description: string;
+};
+
+export type CampaignReport = {
+  campaign: AdCampaign;
+  packageName: string;
+  sentToday: number;
+  sentYesterday: number;
+  totalSent: number;
+  delivered: number;
+  read: number;
+  clicks: number;
+  /** null means WhatsApp does not expose the metric; it is not zero. */
+  statusViews: number | null;
+  channels: { recipients: number; groups: number; status: number };
+  daily: CampaignDay[];
+  timeline: CampaignTimelineEvent[];
+  recipients: {
+    items: CampaignRecipient[];
+    page: number;
+    pageSize: number;
+    total: number;
+    hasMore: boolean;
+  };
+  timezone: string;
+  generatedAt: string;
 };
 
 export type Profile = {
@@ -38,6 +124,7 @@ export type Ad = {
   id: string;
   title: string;
   message: string;
+  category: string;
   /** Readable status derived from the submission lifecycle. */
   status: AdStatus;
   /** Distribution state owned by the WhatsApp service, not the advertiser. */
@@ -62,6 +149,26 @@ export type Ad = {
   readCount: number;
   statusViews: number;
   reachedCount: number;
+  /** Individual sends recorded today (UTC). */
+  sentToday: number;
+  /** Genuine tracked advertisement clicks. */
+  clicks: number;
+  /** Scheduled campaign window and progress. */
+  campaign: AdCampaign | null;
+  /** Selected package and the payment that unlocked distribution. */
+  paymentStatus: PaymentStatus | null;
+  paymentReference: string;
+  package: {
+    code: string;
+    name: string;
+    price: number;
+    amountKobo: number;
+    currency: string;
+    targetReach: number;
+    durationDays: number;
+  } | null;
+  paidAt: string | null;
+  paymentVerifiedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -69,12 +176,15 @@ export type Ad = {
 export type AdInput = {
   title: string;
   message: string;
+  category?: string;
   contactPhone: string;
   websiteUrl?: string;
   instagramUrl?: string;
   facebookUrl?: string;
   otherSocialUrl?: string;
   media?: { key: string; type: 'image'; mimeType: string; size: number };
+  /** Advertising package purchased for this campaign. */
+  packageCode?: 'small' | 'medium' | 'mega';
   /** Saves the advertisement without queueing it for distribution. */
   draft?: boolean;
 };
@@ -106,6 +216,7 @@ export type DashboardStats = {
   publishedAds: number;
   failedAds: number;
   cancelledAds: number;
+  awaitingPaymentAds: number;
   totalSent: number;
   totalDelivered: number;
   totalRead: number;

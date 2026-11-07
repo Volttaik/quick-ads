@@ -19,7 +19,8 @@ const destination = z.object({
 
 const schema = z.object({
   workerId: z.string().trim().min(1).max(120),
-  outcome: z.enum(['published', 'failed']),
+  outcome: z.enum(['published', 'failed', 'deferred']),
+  deferSeconds: z.number().int().min(15).max(86_400).optional(),
   error: z.string().max(2000).optional(),
   summary: z
     .object({
@@ -28,6 +29,9 @@ const schema = z.object({
       delivered: z.number().int().min(0).max(10_000).optional(),
       read: z.number().int().min(0).max(10_000).optional(),
       statusViews: z.number().int().min(0).max(10_000).optional(),
+      target: z.number().int().min(0).max(1_000_000).optional(),
+      uniqueReached: z.number().int().min(0).max(1_000_000).optional(),
+      shortfall: z.number().int().min(0).max(1_000_000).optional(),
       failed: z.number().int().min(0).max(10_000).optional(),
       skipped: z.number().int().min(0).max(10_000).optional(),
       destinations: z.array(destination).max(500).optional(),

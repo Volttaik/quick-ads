@@ -1,9 +1,18 @@
 # Quick Ads
 
-Quick Ads is an **advertisement submission platform**. Advertisers create and
-submit advertisements on the website. A centrally operated WhatsApp service,
-deployed separately, claims approved submissions from the database queue and
-distributes them through the platform owner's connected WhatsApp account.
+Quick Ads is a **paid advertising platform**. Advertisers create an
+advertisement, choose a one-off campaign package and pay through Paystack. Only
+a server-verified payment makes the advertisement eligible for distribution by
+the centrally operated WhatsApp service, which is deployed separately and uses
+the platform owner's connected WhatsApp account.
+
+Packages (one payment per campaign, never a subscription):
+
+| Package | Price | Reach target |
+| --- | --- | --- |
+| Small Campaign | ₦2,000 | 100+ |
+| Medium Campaign | ₦5,000 | 500+ |
+| Mega Campaign | ₦10,000 | 1,000+ |
 
 Advertisers never connect a WhatsApp phone, scan a QR code, request a pairing
 code, choose recipients, manage groups or start campaigns.
@@ -13,8 +22,9 @@ code, choose recipients, manage groups or start campaigns.
 ```
 Advertiser browser
   └── Next.js application (App Router, Vercel)
-        ├── accounts, advertisement submission form, submission status
-        ├── Turso Cloud (users, advertisements, advertisement_submissions, media)
+        ├── accounts, advertisement submission and package selection
+        ├── Paystack checkout + server-verified webhook/callback
+        ├── Turso Cloud (users, advertisements, orders, payments, submissions, media)
         ├── Cloudflare R2 (advertisement media)
         └── HMAC-signed internal API for the bot
 
@@ -34,19 +44,27 @@ Platform owner
 - `db/migrations/` — versioned SQL applied automatically on first use and by
   `npm run db:migrate`.
 
-### Submission lifecycle
+### Campaign lifecycle
 
 ```
-draft ──submit──> pending ──claim──> processing ──result──> published
-                     ^                    │
-                     └──── retry ─────────┴──> failed (attempts exhausted)
-archive ──────────────────────────────────────> cancelled
+draft ──choose package──> awaiting_payment ──verified payment──> pending
+                                                                    │
+                                                              claim ▼
+                                                              processing ──result──> published
+                                                                    │
+                                                                    └── retry ──> failed (attempts exhausted)
+archive (unpaid) ──────────────────────────────────────────────────────────────> cancelled
 ```
 
-- The browser only writes advertisements and their media to the website backend.
-- A submission row is created in the same write as the advertisement.
+- The browser only writes advertisements, their media and an unpaid order. The
+  queue row for a submission is inserted **after** Paystack verification, not
+  when the form is submitted.
+- A failed, abandoned or cancelled checkout leaves the advertisement editable and
+  payable again; it never enters the queue. Retrying reuses the same order and
+  advertisement, so no duplicate campaign is created.
 - The bot claims one row atomically with a 15-minute lease, renews it while
-  working, and reports per-destination results.
+  working, and reports per-destination results. Claims require the linked order
+  to be `successful` (or no order at all for campaigns that predate payments).
 - A failed attempt is requeued with exponential backoff while
   `attempts < max_attempts` (default 3). Exhausted submissions become `failed`
   and can be retried from the owner console.
@@ -54,6 +72,11 @@ archive ────────────────────────
   `pending`, or becomes `failed` if no attempts remain.
 - Only the bot result endpoint marks an advertisement `published`; submitting
   never does.
+- Large campaigns are distributed in batches. The bot reports `deferred` after
+  each batch; the submission stays `pending`, progress is preserved, and the
+  next batch resumes with recipients who have not received the advert. A
+  recipient's daily and rolling seven-day limits are enforced from delivery
+  records before every send.
 
 ## Security model
 
@@ -68,13 +91,22 @@ archive ────────────────────────
 - R2 uploads use short-lived presigned PUT URLs with type and size validation.
   The bot receives a public or presigned download URL from the website; it never
   assumes a private object is public.
-- The bot distributes only to recipients who opted in (or the owner's explicit
-  allowlist) and groups the owner authorized. Group membership is never
-  harvested for private advertising; `STOP` excludes a number immediately.
+- The bot distributes only to recipients who opted in **and** are approved,
+  plus groups the owner authorized. `DISTRIBUTION_RECIPIENTS` cannot add a
+  number that has not opted in. Group membership is never harvested for private
+  advertising; `STOP` excludes a number immediately, including mid-batch.
 - `advertisement_distributions` rows are written as each destination succeeds
   and are returned as `alreadySent` on a retry, so a failed attempt or service
   restart cannot send the same advertisement twice. Status views are never
   inferred from a successful send.
+- Payment secrets are server-only. Paystack references are unique, the webhook
+  signature is verified over the raw body, and every `charge.success` is
+  re-verified with Paystack before an order is marked paid. Settlement is
+  idempotent: duplicate callbacks/webhooks cannot create another order, queue
+  row or campaign.
+- The amount, currency and order metadata returned by Paystack must match the
+  package snapshot stored on the order. A mismatch is recorded as a failed
+  payment and never unlocks distribution.
 
 ## Local development
 
@@ -122,6 +154,7 @@ Main application — see [`.env.example`](./.env.example):
 | `R2_PUBLIC_URL` | Optional public media domain; otherwise download URLs are signed |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Transactional email |
 | `NEXT_PUBLIC_SUPPORT_EMAIL` | Support address on the Help page |
+| `PAYSTACK_SECRET_KEY` | Paystack secret key (server-only; use the test key in test mode) |
 | `WHATSAPP_SERVICE_SECRET` | Shared HMAC secret for internal routes (24+ chars) |
 
 The bot's own variables (`QUICK_ADS_API_URL`, `OWNER_PASSWORD`,
@@ -136,10 +169,21 @@ The bot's own variables (`QUICK_ADS_API_URL`, `OWNER_PASSWORD`,
 
 1. Import this repository with the root directory set to the repository root.
 2. Build command `npm run build`.
-3. Set the main-application variables above. `WHATSAPP_SERVICE_SECRET` is
-   server-only. `WHATSAPP_SERVICE_URL` is no longer used.
+3. Set the main-application variables above. `WHATSAPP_SERVICE_SECRET` and
+   `PAYSTACK_SECRET_KEY` are server-only. `WHATSAPP_SERVICE_URL` is no longer
+   used.
 4. Run `npm run db:migrate` once against Turso before the first deploy.
-5. Configure R2 CORS to allow `PUT` from the Vercel domain.
+   Migration `006_paid_campaigns.sql` adds orders, payment attempts and
+   first-contact tracking. Migration `007_smart_distribution.sql` adds recipient
+   and group approval state, distribution settings, conversation/interests and
+   discovery history, backfilling existing recipients and authorized groups as
+   approved. Neither migration deletes or rewrites existing advertisements.
+5. Configure R2 CORS to allow `PUT` from the exact site origin (including the
+   custom domain, not only the `vercel.app` hostname).
+6. In the Paystack dashboard, enable the webhook URL
+   `https://<APP_URL>/api/payments/paystack/webhook` and select at least
+   `charge.success` and `charge.failed`. The callback returns to
+   `/app/payments/callback`; the webhook is the independent confirmation path.
 
 ### Railway (WhatsApp service)
 
@@ -163,17 +207,25 @@ cover `timestamp.METHOD.path.rawBody`.
 | `POST /api/internal/submissions/claim` | service → app | Atomically claim one pending submission |
 | `GET /api/internal/submissions/stats` | service → app | Queue counts and recent submissions |
 | `POST /api/internal/submissions/:id/heartbeat` | service → app | Renew the processing lease |
-| `POST /api/internal/submissions/:id/result` | service → app | Record `published` or `failed` plus destination results |
+| `POST /api/internal/submissions/:id/result` | service → app | Record `published`, `failed` or `deferred` plus destination results |
 | `POST /api/internal/submissions/:id/sent` | service → app | Record a destination immediately; returned in `alreadySent` on retry |
 | `POST /api/internal/submissions/:id/requeue` | service → app | Owner retry of a failed/cancelled submission |
-| `GET /api/internal/whatsapp/audience?status=subscribed` | service → app | Consented recipients for distribution |
-| `GET /api/internal/whatsapp/audience?count=1` | service → app | Audience counts for the owner console |
-| `POST /api/internal/whatsapp/audience/opt-in` | service → app | Store voluntary opt-in and report whether a welcome is due |
+| `GET /api/internal/whatsapp/audience?status=subscribed` | service → app | Approved, consented recipients for distribution |
+| `GET /api/internal/whatsapp/audience?count=1` | service → app | Consent and approval counts for the owner console |
+| `GET /api/internal/whatsapp/audience?approval=pending` | service → app | Pending/rejected recipient requests |
+| `POST /api/internal/whatsapp/audience/opt-in` | service → app | Store voluntary opt-in; approve automatically only when Auto Approve is on |
+| `POST /api/internal/whatsapp/audience/approve` | owner console → app | Approve or reject an individual request |
 | `POST /api/internal/whatsapp/audience/opt-out` | service → app | Store STOP/unsubscribe |
 | `POST /api/internal/whatsapp/audience/welcome` | service → app | Mark the welcome message as sent (never repeats) |
+| `GET/POST /api/internal/whatsapp/settings` | owner console → app | Auto Approve, daily/weekly limits and batch size |
+| `POST /api/internal/whatsapp/distribution/eligibility` | service → app | Frequency gate for candidate recipients before a promotional send |
+| `POST /api/internal/whatsapp/conversation` | service → app | Read/update persistent conversation state and interests |
+| `POST /api/internal/whatsapp/discover` | service → app | Category/search discovery, limited to eligible advertisements |
+| `POST /api/internal/whatsapp/discover/record` | service → app | Remember an advertisement shown during discovery |
+| `POST /api/internal/whatsapp/contacts` | service → app | Check (`{phone}`) or mark (`{phone, mark:true, messageId}`) the individual first-contact introduction |
 | `GET /api/internal/whatsapp/groups` | service → app | Discovered groups (`?authorized=1` for distribution) |
-| `POST /api/internal/whatsapp/groups/sync` | service → app | Upsert groups the account belongs to; new groups stay unauthorized |
-| `POST /api/internal/whatsapp/groups/authorize` | owner console → app | Owner authorizes/revokes a discovered group |
+| `POST /api/internal/whatsapp/groups/sync` | service → app | Upsert groups; Auto Approve applies only when WhatsApp permissions allow posting |
+| `POST /api/internal/whatsapp/groups/authorize` | owner console → app | Owner authorizes/revokes a discovered group; a rejection is sticky |
 | `POST /api/internal/whatsapp/receipts` | service → app | Genuine delivery/read receipts by message id |
 | `GET /health` | Railway | Public service health check |
 
@@ -190,11 +242,29 @@ npm run build
 
 The bot's checks (`npm run check`) live in its own repository.
 
-Verified locally against an isolated database: submit → claim → publish,
-duplicate-claim prevention, retry backoff, attempt exhaustion, owner requeue,
-expired-lease recovery, queue stats, dashboard counts, media downloaded once for
-all destinations, and owner-console authentication/logout. Real WhatsApp
-delivery requires a paired account and is reported separately.
+Verified locally against isolated databases with a stub Paystack API and a
+real Next server:
+
+- 36 smart-distribution checks: Auto Approve on/off, pending recipient
+  exclusion and approval, promotion-friendly group approval, sticky group
+  rejection, persistent conversation/interests, category discovery (maximum
+  three, no repeats), unapproved discovery block, one/day and three/rolling-week
+  limits, same-advert prevention, deferred batch persistence/resume, cumulative
+  progress and final activation.
+- 22 payment checks: verified success activates exactly one campaign, repeat
+  verification and duplicate webhooks remain idempotent, invalid webhook
+  signatures are rejected, failed payment never queues, retry reuses the
+  advertisement, both attempts are preserved, and amount mismatch never
+  activates.
+- 28 bot checks and 12 owner-console checks cover the welcome/returning flow,
+  interest persistence, discovery, fallback cooldown, STOP, pending notice,
+  first-contact introduction, batch sizing, target completion, duplicate
+  avoidance, frequency skip, deferred resumption, console login and setting
+  persistence. Package SVGs are present in the rendered homepage.
+
+Real Paystack charges, real WhatsApp delivery and read receipts require
+production/test credentials and a paired account; they were not sent during
+development.
 
 ## Operational notes
 
@@ -203,6 +273,18 @@ delivery requires a paired account and is reported separately.
   expires; the queue then retries it.
 - `published` means at least one destination accepted the advertisement. The
   per-destination summary records every failure.
+- Package reach figures are targets, not guaranteed views. The dashboard reports
+  unique recipients actually messaged, confirmed deliveries and read receipts;
+  a shortfall is recorded rather than inventing reach. WhatsApp does not expose
+  a reliable view count for direct messages. `deferred` batches show interim
+  progress and only become `published` when distribution completes.
+- Recipients approved before migration `007` remain approved; new opt-ins are
+  pending when Auto Approve is off. Advertisement categories drive WhatsApp
+  discovery and can be changed before payment. Existing advertisements without
+  a category are treated as General Products & Services.
+- Advertisements submitted before migration `006` have no order. They remain
+  eligible (grandfathered) and display as a legacy campaign without a payment
+  record; new campaigns always require a verified payment.
 - The WhatsApp session lives on the Railway volume. Without a volume, a redeploy
   requires a new QR scan.
 - Legacy campaign tables from the earlier self-service design are no longer

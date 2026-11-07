@@ -4,7 +4,15 @@ import { ApiError } from '@/lib/api';
 import { all, batch, isoNow, newId, one, run } from '@/lib/db/client';
 import { createNotification } from '@/lib/db/notifications';
 import { markAudienceAdvertisement } from '@/lib/db/audience';
+import {
+  calculateDailyQuota,
+  expireEndedCampaigns,
+  nextUtcMidnight,
+  recordCampaignEvent,
+  sentTodayForAdvertisement,
+} from '@/lib/db/campaigns';
 import { signedDownloadUrl } from '@/lib/storage/r2';
+import { publicTrackingUrl } from '@/lib/tracking';
 import type { SubmissionStatus, SubmissionSummary } from '@/lib/types';
 
 const LEASE_MINUTES = 15;
@@ -39,6 +47,28 @@ type SubmissionDetailRow = SubmissionRow & {
   media_key: string | null;
   media_type: 'image' | 'video' | null;
   mime_type: string | null;
+  package_code: string | null;
+  package_name: string | null;
+  target_reach: number | null;
+  amount_kobo: number | null;
+  currency: string | null;
+  duration_days: number | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  campaign_status: string | null;
+};
+
+export type SubmissionCampaign = {
+  startsAt: string | null;
+  endsAt: string | null;
+  durationDays: number;
+  targetReach: number;
+  uniqueReached: number;
+  remainingTarget: number;
+  dailyQuota: number;
+  sentToday: number;
+  dailyRemaining: number;
+  expired: boolean;
 };
 
 export type SubmissionPayload = {
@@ -55,7 +85,17 @@ export type SubmissionPayload = {
   facebookUrl: string;
   otherSocialUrl: string;
   submittedAt: string;
+  /** Package purchased for this campaign; target 0 means a legacy submission. */
+  packageCode: string;
+  packageName: string;
+  packageTarget: number;
+  packageAmountKobo: number;
+  currency: string;
   media: { url: string; type: 'image' | 'video'; mimeType: string } | null;
+  /** Signed, campaign-specific advertisement click link. */
+  trackingUrl: string;
+  /** Purchased distribution window; null for legacy campaigns without an order. */
+  campaign: SubmissionCampaign | null;
   /** Destinations already delivered for this submission (retry/restart safety). */
   alreadySent: { address: string; type: 'recipient' | 'group' | 'status' }[];
 };
@@ -74,6 +114,9 @@ export type DistributionSummary = {
   delivered?: number;
   read?: number;
   statusViews?: number;
+  target?: number;
+  uniqueReached?: number;
+  shortfall?: number;
   failed?: number;
   skipped?: number;
   destinations?: DistributionDestinationResult[];
@@ -135,15 +178,22 @@ async function releaseExpiredLeases(now: string) {
 export async function claimSubmission(workerId: string): Promise<SubmissionPayload | null> {
   const now = isoNow();
   const lease = leaseTimestamp();
+  // A campaign whose purchased period has elapsed must not send again.
+  await expireEndedCampaigns(now);
   await releaseExpiredLeases(now);
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const candidate = await one<{ id: string }>(
-      `SELECT id FROM advertisement_submissions
-        WHERE status = 'pending' AND attempts < max_attempts
-          AND (available_at IS NULL OR available_at <= ?)
-        ORDER BY submitted_at ASC LIMIT 1`,
-      [now],
+      `SELECT s.id FROM advertisement_submissions s
+        LEFT JOIN advertisement_orders o ON o.advertisement_id = s.advertisement_id
+        JOIN advertisements a ON a.id = s.advertisement_id
+        WHERE s.status = 'pending' AND s.attempts < s.max_attempts
+          AND (s.available_at IS NULL OR s.available_at <= ?)
+          AND a.archived_at IS NULL
+          AND (o.id IS NULL OR o.status = 'successful')
+          AND (o.id IS NULL OR o.starts_at IS NULL OR o.starts_at <= ?)
+        ORDER BY s.submitted_at ASC LIMIT 1`,
+      [now, now],
     );
     if (!candidate) return null;
 
@@ -164,9 +214,12 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
   const row = await one<SubmissionDetailRow>(
     `SELECT s.*, a.title, a.description, a.contact_phone, a.website_url,
             a.instagram_url, a.facebook_url, a.other_social_url,
-            m.object_key AS media_key, m.kind AS media_type, m.mime_type
+            m.object_key AS media_key, m.kind AS media_type, m.mime_type,
+            o.package_code, o.package_name, o.target_reach, o.amount_kobo, o.currency,
+            o.duration_days, o.starts_at, o.ends_at, o.campaign_status
        FROM advertisement_submissions s
        JOIN advertisements a ON a.id = s.advertisement_id
+       LEFT JOIN advertisement_orders o ON o.advertisement_id = a.id
        LEFT JOIN advertisement_media m ON m.id = (
          SELECT id FROM advertisement_media WHERE advertisement_id = a.id
          ORDER BY sort_order ASC LIMIT 1
@@ -184,6 +237,42 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
     [id],
   );
 
+  const reachedRow = await one<{ total: number }>(
+    `SELECT COUNT(DISTINCT destination_address) AS total FROM advertisement_distributions
+      WHERE advertisement_id = ? AND destination_type = 'recipient'
+        AND status IN ('sent', 'delivered', 'read')`,
+    [row.advertisement_id],
+  );
+  const uniqueReached = Number(reachedRow?.total) || 0;
+  const targetReach = Number(row.target_reach) || 0;
+  const durationDays = Number(row.duration_days) || 0;
+  const campaignStarted = Boolean(row.starts_at);
+  const campaign = campaignStarted
+    ? (() => {
+        const sentToday = 0;
+        return {
+          startsAt: row.starts_at,
+          endsAt: row.ends_at,
+          durationDays,
+          targetReach,
+          uniqueReached,
+          remainingTarget: Math.max(0, targetReach - uniqueReached),
+          dailyQuota: calculateDailyQuota({
+            target: targetReach,
+            reached: uniqueReached,
+            endsAt: row.ends_at,
+          }),
+          sentToday,
+          dailyRemaining: 0,
+          expired: Boolean(row.ends_at && Date.parse(row.ends_at) <= Date.now()),
+        };
+      })()
+    : null;
+  if (campaign) {
+    campaign.sentToday = await sentTodayForAdvertisement(row.advertisement_id);
+    campaign.dailyRemaining = Math.max(0, campaign.dailyQuota - campaign.sentToday);
+  }
+
   return {
     submissionId: row.id,
     advertisementId: row.advertisement_id,
@@ -198,6 +287,11 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
     facebookUrl: row.facebook_url,
     otherSocialUrl: row.other_social_url,
     submittedAt: row.submitted_at,
+    packageCode: row.package_code || '',
+    packageName: row.package_name || '',
+    packageTarget: Number(row.target_reach) || 0,
+    packageAmountKobo: Number(row.amount_kobo) || 0,
+    currency: row.currency || 'NGN',
     media: row.media_key
       ? {
           url: await signedDownloadUrl(row.media_key),
@@ -205,6 +299,8 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
           mimeType: row.mime_type || (row.media_type === 'video' ? 'video/mp4' : 'image/jpeg'),
         }
       : null,
+    trackingUrl: publicTrackingUrl(row.advertisement_id),
+    campaign,
     alreadySent: sentRows.map((item) => ({ address: item.destination_address, type: item.destination_type })),
   };
 }
@@ -327,6 +423,9 @@ function sanitizeSummary(summary: DistributionSummary | undefined): Distribution
     // Status views are only ever the number the service actually observed.
     // Sending to a Status audience is not the same as a recipient viewing it.
     statusViews: Number(summary?.statusViews) || 0,
+    target: Number(summary?.target) || 0,
+    uniqueReached: Number(summary?.uniqueReached) || 0,
+    shortfall: Number(summary?.shortfall) || 0,
     failed: Number(summary?.failed) || destinations.filter((item) => item.status === 'failed').length,
     skipped: Number(summary?.skipped) || destinations.filter((item) => item.status === 'skipped').length,
     destinations,
@@ -421,12 +520,97 @@ async function persistDistributionRecords(input: {
   }
 }
 
+function summaryKey(type: string, address: string) {
+  return `${type}:${address}`;
+}
+
+const STATUS_STRENGTH: Record<string, number> = {
+  failed: 0,
+  skipped: 1,
+  sent: 2,
+  delivered: 3,
+  read: 4,
+};
+
+/**
+ * Builds the customer-facing summary from the delivery rows, not from the
+ * latest batch. A campaign distributed in several batches therefore shows
+ * cumulative progress and cannot "lose" earlier sends between runs.
+ */
+async function recomputeSummary(input: {
+  submissionId: string;
+  advertisementId: string;
+}) {
+  const rows = await all<{
+    destination_type: 'recipient' | 'group' | 'status';
+    destination_address: string;
+    status: string;
+    message_id: string | null;
+    error: string;
+    created_at: string;
+    viewed_at: string | null;
+  }>(
+    `SELECT destination_type, destination_address, status, message_id, error, created_at, viewed_at
+       FROM advertisement_distributions WHERE submission_id = ? ORDER BY created_at ASC`,
+    [input.submissionId],
+  );
+
+  const best = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) {
+    const key = summaryKey(row.destination_type, row.destination_address);
+    const current = best.get(key);
+    if (!current || (STATUS_STRENGTH[row.status] || 0) >= (STATUS_STRENGTH[current.status] || 0)) {
+      best.set(key, row);
+    }
+  }
+
+  const values = [...best.values()];
+  const succeeded = values.filter((row) => ['sent', 'delivered', 'read'].includes(row.status));
+  const reached = new Set(
+    succeeded.filter((row) => row.destination_type === 'recipient').map((row) => row.destination_address),
+  );
+  const order = await one<{ target_reach: number | null }>(
+    'SELECT target_reach FROM advertisement_orders WHERE advertisement_id = ?',
+    [input.advertisementId],
+  );
+  const target = Number(order?.target_reach) || 0;
+
+  const destinations: DistributionDestinationResult[] = values
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 500)
+    .map((row) => ({
+      address: row.destination_address,
+      type: row.destination_type,
+      status: row.status as DistributionDestinationResult['status'],
+      messageId: row.message_id || undefined,
+      error: row.error || undefined,
+    }));
+
+  return {
+    summary: {
+      total: values.length,
+      sent: succeeded.length,
+      delivered: values.filter((row) => ['delivered', 'read'].includes(row.status)).length,
+      read: values.filter((row) => row.status === 'read').length,
+      statusViews: values.filter((row) => row.viewed_at).length,
+      target,
+      uniqueReached: reached.size,
+      shortfall: target > 0 ? Math.max(0, target - reached.size) : 0,
+      failed: values.filter((row) => row.status === 'failed').length,
+      skipped: values.filter((row) => row.status === 'skipped').length,
+      destinations,
+    } satisfies DistributionSummary,
+    reachedAddresses: [...reached],
+  };
+}
+
 export async function recordSubmissionResult(input: {
   id: string;
   workerId: string;
-  outcome: 'published' | 'failed';
+  outcome: 'published' | 'failed' | 'deferred';
   summary?: DistributionSummary;
   error?: string;
+  deferSeconds?: number;
 }) {
   const row = await one<SubmissionRow>('SELECT * FROM advertisement_submissions WHERE id = ?', [input.id]);
   if (!row) throw new ApiError(404, 'Submission not found.');
@@ -436,10 +620,105 @@ export async function recordSubmissionResult(input: {
   }
 
   const now = isoNow();
-  const summary = sanitizeSummary(input.summary);
-  const published = input.outcome === 'published';
+  const batchSummary = sanitizeSummary(input.summary);
+  const order = await one<{
+    id: string;
+    ends_at: string | null;
+    target_reach: number | null;
+  }>('SELECT id, ends_at, target_reach FROM advertisement_orders WHERE advertisement_id = ?', [
+    row.advertisement_id,
+  ]);
   const error = String(input.error || '').slice(0, 2000);
   const attempts = Number(row.attempts) || 0;
+
+  // Batch outcomes still contain failed/skipped rows, which belong in the
+  // audit history. Successful rows were already written by /sent.
+  await persistDistributionRecords({
+    submissionId: input.id,
+    advertisementId: row.advertisement_id,
+    summary: batchSummary,
+    now,
+  }).catch(() => undefined);
+  const cumulative = await recomputeSummary({
+    submissionId: input.id,
+    advertisementId: row.advertisement_id,
+  });
+  const summary = cumulative.summary;
+
+  const targetMet = Number(summary.target) > 0 && Number(summary.uniqueReached) >= Number(summary.target);
+  const campaignExpired = Boolean(order?.ends_at && Date.parse(order.ends_at) <= Date.now());
+  const published = input.outcome === 'published' || targetMet || campaignExpired;
+  const deferred = input.outcome === 'deferred' && !published;
+
+  // Record the batch in the campaign timeline. updateSummary is cumulative,
+  // so this event uses the batch's own reported counts.
+  if ((batchSummary.total || 0) > 0 && (input.summary?.destinations?.length || 0) > 0) {
+    const batchId = newId();
+    await recordCampaignEvent({
+      advertisementId: row.advertisement_id,
+      eventType: batchSummary.failed && !batchSummary.sent ? 'batch_failed' : 'batch_sent',
+      eventKey: `batch:${batchId}`,
+      batchId,
+      channel: 'recipient',
+      metadata: {
+        sent: Number(batchSummary.sent) || 0,
+        delivered: Number(batchSummary.delivered) || 0,
+        read: Number(batchSummary.read) || 0,
+        failed: Number(batchSummary.failed) || 0,
+        skipped: Number(batchSummary.skipped) || 0,
+        total: Number(batchSummary.total) || 0,
+        uniqueReached: Number(summary.uniqueReached) || 0,
+        target: Number(summary.target) || 0,
+        error,
+      },
+      at: now,
+    }).catch(() => undefined);
+  }
+
+  if (deferred) {
+    const seconds = Math.min(86_400, Math.max(15, Math.trunc(Number(input.deferSeconds) || 60)));
+    const sentToday = await sentTodayForAdvertisement(row.advertisement_id);
+    const dailyQuota = calculateDailyQuota({
+      target: Number(summary.target) || 0,
+      reached: Number(summary.uniqueReached) || 0,
+      endsAt: order?.ends_at || null,
+    });
+    // The day's slice is complete. The next batch waits for the next UTC day,
+    // so a 1,000-recipient campaign is not delivered in a single run.
+    const quotaSpent = dailyQuota > 0 && sentToday >= dailyQuota;
+    const available = (quotaSpent ? nextUtcMidnight() : new Date(Date.now() + seconds * 1000)).toISOString();
+    await run(
+      `UPDATE advertisement_submissions
+          SET status = 'pending', lease_owner = NULL, lease_expires_at = NULL,
+              available_at = ?, distribution_summary = ?, last_error = ?, updated_at = ?,
+              attempts = MAX(0, attempts - 1)
+        WHERE id = ? AND status = 'processing'`,
+      [
+        available,
+        JSON.stringify(summary),
+        quotaSpent
+          ? 'Daily campaign slice delivered; the next batch is scheduled for the next UTC day.'
+          : 'Waiting for eligible recipients in the next distribution batch.',
+        now,
+        input.id,
+      ],
+    );
+    if (quotaSpent || Number(batchSummary.sent) === 0) {
+      await recordCampaignEvent({
+        advertisementId: row.advertisement_id,
+        eventType: 'batch_scheduled',
+        eventKey: `batch_scheduled:${input.id}:${available}`,
+        metadata: {
+          availableAt: available,
+          sentToday,
+          dailyQuota,
+          reason: quotaSpent ? 'daily_quota' : 'no_eligible_recipients',
+        },
+        at: now,
+      }).catch(() => undefined);
+    }
+    return { status: 'pending' as const, retryAt: available };
+  }
 
   if (!published && attempts < Number(row.max_attempts)) {
     const backoffMinutes = Math.min(30, 2 ** Math.max(0, attempts - 1));
@@ -467,12 +746,30 @@ export async function recordSubmissionResult(input: {
     [published ? 'published' : 'failed', now, JSON.stringify(summary), error, now, input.id],
   );
 
-  await persistDistributionRecords({
-    submissionId: input.id,
-    advertisementId: row.advertisement_id,
-    summary,
-    now,
-  }).catch(() => undefined);
+  if (order) {
+    const campaignStatus = campaignExpired && !targetMet ? 'expired' : published ? 'completed' : 'failed';
+    await run(
+      'UPDATE advertisement_orders SET campaign_status = ?, updated_at = ? WHERE id = ?',
+      [campaignStatus, now, order.id],
+    );
+    await recordCampaignEvent({
+      advertisementId: row.advertisement_id,
+      eventType:
+        campaignStatus === 'expired'
+          ? 'campaign_expired'
+          : campaignStatus === 'completed'
+            ? 'campaign_completed'
+            : 'campaign_failed',
+      eventKey: `campaign_end:${order.id}:${campaignStatus}`,
+      metadata: {
+        uniqueReached: Number(summary.uniqueReached) || 0,
+        target: Number(summary.target) || 0,
+        shortfall: Number(summary.shortfall) || 0,
+        reason: error,
+      },
+      at: now,
+    }).catch(() => undefined);
+  }
 
   if (published) {
     await run(
@@ -480,18 +777,15 @@ export async function recordSubmissionResult(input: {
               archived_at = NULL, updated_at = ? WHERE id = ?`,
       [now, now, row.advertisement_id],
     );
-    await markAudienceAdvertisement(
-      row.advertisement_id,
-      summary.destinations
-        ?.filter((item) => item.type === 'recipient' && ['sent', 'delivered', 'read'].includes(item.status))
-        .map((item) => item.address) || [],
-    ).catch(() => undefined);
+    await markAudienceAdvertisement(row.advertisement_id, cumulative.reachedAddresses).catch(
+      () => undefined,
+    );
   }
 
   await createNotification(row.owner_id, {
     title: published ? 'Advertisement published' : 'Advertisement could not be distributed',
     body: published
-      ? `Your advertisement was sent to ${summary.sent || 0} destination${summary.sent === 1 ? '' : 's'}.`
+      ? `Your advertisement was sent to ${summary.sent || 0} destination${summary.sent === 1 ? '' : 's'} and reached ${summary.uniqueReached || 0} unique recipient${summary.uniqueReached === 1 ? '' : 's'}${summary.shortfall ? ` (${summary.shortfall} below the package target)` : ''}.`
       : `After ${attempts} attempt${attempts === 1 ? '' : 's'}, distribution stopped: ${error || 'no destination accepted the message'}.`,
     kind: 'system',
   }).catch(() => undefined);
