@@ -12,7 +12,7 @@ import { useStore } from '@/lib/store';
 import type { Ad } from '@/lib/types';
 
 const PER = 6;
-const TABS = ['all', 'awaiting_payment', 'pending', 'processing', 'published', 'failed', 'cancelled'];
+const TABS = ['all', 'awaiting_payment', 'pending', 'processing', 'published', 'paused', 'failed', 'cancelled'];
 const tabLabel = (value: string) =>
   value === 'all' ? 'All' : value === 'awaiting_payment' ? 'Awaiting payment' : value[0].toUpperCase() + value.slice(1);
 
@@ -47,11 +47,11 @@ export default function MyAds() {
 
   const list = useMemo(() => {
     const search = query.trim().toLowerCase();
-    const filtered = ads.filter(
-      (ad) =>
-        (tab === 'all' || ad.submissionStatus === tab) &&
-        (!search || (ad.title || '').toLowerCase().includes(search)),
-    );
+    const filtered = ads.filter((ad) => {
+      const matchesTab =
+        tab === 'all' || (tab === 'paused' ? ad.paused : ad.submissionStatus === tab);
+      return matchesTab && (!search || (ad.title || '').toLowerCase().includes(search));
+    });
     const compare: Record<string, (a: Ad, b: Ad) => number> = {
       newest: (a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''),
       oldest: (a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''),
@@ -86,14 +86,22 @@ export default function MyAds() {
     if (key === 'edit') return router.push(`/app/ads/${ad.id}/edit`);
     if (key === 'view') return router.push(`/app/ads/${ad.id}`);
     if (key === 'delete') return setDeleting(ad);
-    setBusy(ad.id);
-    try {
-      await adAction(ad.id, 'archive');
-      toast.success('Advertisement archived');
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not update the ad.');
-    } finally {
-      setBusy('');
+    if (key === 'pause' || key === 'resume' || key === 'archive') {
+      setBusy(ad.id);
+      try {
+        await adAction(ad.id, key);
+        toast.success(
+          key === 'pause'
+            ? 'Advertisement paused'
+            : key === 'resume'
+              ? 'Advertisement resumed'
+              : 'Advertisement archived',
+        );
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Could not update the ad.');
+      } finally {
+        setBusy('');
+      }
     }
   };
 
@@ -167,7 +175,7 @@ export default function MyAds() {
                       ? `${ad.package?.name || 'Campaign'} · ${ad.campaign.uniqueReached}/${ad.campaign.targetReach} · ${ad.sentToday} today`
                       : ad.package ? `${ad.package.name} · ${ad.sentCount} sent` : ad.sentCount ? `${ad.sentCount} sent` : '—'}
                   </TableCell>
-                  <TableCell><StatusChip status={ad.submissionStatus} /></TableCell>
+                  <TableCell><StatusChip status={ad.submissionStatus} paused={ad.paused} /></TableCell>
                   <TableCell>
                     <div onClick={(event) => event.stopPropagation()} className="flex items-center justify-end gap-1">
                       <Button
@@ -182,8 +190,14 @@ export default function MyAds() {
                       </Button>
                       <Dropdown placement="bottom-end"><DropdownTrigger><Button isIconOnly size="sm" variant="light" aria-label="Actions" isLoading={busy === ad.id}><MoreHorizontal className="h-4 w-4" /></Button></DropdownTrigger>
                         <DropdownMenu aria-label="Advertisement actions" onAction={(key) => void act(ad, String(key))}>
-                          <DropdownItem key="view">View details</DropdownItem><DropdownItem key="edit" isDisabled={ad.submissionStatus === 'published' || ad.submissionStatus === 'processing'}>Edit</DropdownItem>
-                          <DropdownItem key="archive" isDisabled={ad.submissionStatus === 'processing'}>Archive</DropdownItem>
+                          <DropdownItem key="view">View details</DropdownItem>
+                          <DropdownItem key="edit" isDisabled={ad.submissionStatus === 'cancelled'}>Edit</DropdownItem>
+                          {ad.paused ? (
+                            <DropdownItem key="resume" isDisabled={ad.submissionStatus === 'cancelled'}>Resume</DropdownItem>
+                          ) : (
+                            <DropdownItem key="pause" isDisabled={!['pending', 'processing', 'published'].includes(ad.submissionStatus)}>Pause</DropdownItem>
+                          )}
+                          <DropdownItem key="archive" isDisabled={ad.submissionStatus === 'processing' || ad.submissionStatus === 'cancelled'}>Archive</DropdownItem>
                           <DropdownItem key="delete" color="danger" className="text-danger" isDisabled={Boolean(ad.package)}>Delete</DropdownItem>
                         </DropdownMenu>
                       </Dropdown>

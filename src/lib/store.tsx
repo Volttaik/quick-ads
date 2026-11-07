@@ -25,7 +25,7 @@ type Store = {
   addAd: (input: AdInput) => Promise<Ad>;
   updateAd: (id: string, input: AdInput) => Promise<Ad>;
   deleteAd: (id: string) => Promise<void>;
-  adAction: (id: string, action: 'submit' | 'archive') => Promise<Ad>;
+  adAction: (id: string, action: 'submit' | 'archive' | 'pause' | 'resume') => Promise<Ad>;
   startPayment: (
     id: string,
     packageCode?: 'small' | 'medium' | 'mega',
@@ -213,7 +213,7 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
     void settleStats();
   }, [settleStats]);
 
-  const adAction = useCallback(async (id: string, action: 'submit' | 'archive') => {
+  const adAction = useCallback(async (id: string, action: 'submit' | 'archive' | 'pause' | 'resume') => {
     const data = await api<{ ad: Ad }>(`/api/ads/${id}/actions`, {
       method: 'POST',
       body: JSON.stringify({ action }),

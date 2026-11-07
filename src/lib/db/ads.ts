@@ -6,6 +6,7 @@ import type { Ad, AdInput, AdStatus, CampaignStatus, PaymentStatus, SubmissionSu
 import { publicMediaUrl } from '@/lib/storage/r2';
 import { parseSummary } from '@/lib/db/submissions';
 import { abandonOrder, getOrderByAd, orderInsertStatement } from '@/lib/db/payments';
+import { recordCampaignEvent } from '@/lib/db/campaigns';
 import { getPackage } from '@/lib/packages';
 
 export type AdRow = {
@@ -24,6 +25,7 @@ export type AdRow = {
   updated_at: string;
   published_at: string | null;
   archived_at: string | null;
+  paused_at?: string | null;
   media_key?: string | null;
   media_type?: 'image' | 'video' | null;
   mime_type?: string | null;
@@ -192,6 +194,8 @@ export function serializeAd(row: AdRow): Ad {
     mediaUrl,
     mediaKey: row.media_key || undefined,
     submissionStatus,
+    paused: Boolean(row.paused_at),
+    pausedAt: row.paused_at || null,
     submittedAt: row.submitted_at || null,
     processingStartedAt: row.processing_started_at || null,
     completedAt: row.completed_at || null,
@@ -238,7 +242,7 @@ export async function listAds(ownerId: string) {
 /** Advertisements the WhatsApp service has published, for the public gallery. */
 export async function listPublicAds() {
   const result = await all<AdRow>(
-    `${AD_SELECT} WHERE a.status = 'active' AND a.archived_at IS NULL
+    `${AD_SELECT} WHERE a.status = 'active' AND a.archived_at IS NULL AND a.paused_at IS NULL
      ORDER BY COALESCE(a.published_at, a.created_at) DESC LIMIT 60`,
   );
   return result.map(serializeAd);
@@ -317,19 +321,13 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
 export async function updateAdvertisement(ownerId: string, id: string, input: AdInput): Promise<Ad> {
   const existing = await getAdRow(ownerId, id);
   if (!existing) throw new ApiError(404, 'Advertisement not found.');
-  if (existing.submission_status === 'processing') {
-    throw new ApiError(409, 'Distribution has started; this advertisement can no longer be edited.');
-  }
-  if (existing.submission_status === 'published') {
-    throw new ApiError(409, 'Published advertisements cannot be edited.');
-  }
-  if (existing.submission_status === 'failed' || existing.submission_status === 'cancelled') {
-    throw new ApiError(409, 'This advertisement can no longer be edited.');
+  // Active and paused advertisements remain editable. The WhatsApp service
+  // reads the advertisement row for every batch, so the corrected website,
+  // phone number and copy are used by all subsequent deliveries.
+  if (existing.archived_at || existing.status === 'archived') {
+    throw new ApiError(409, 'Archived advertisements can no longer be edited.');
   }
   const order = await getOrderByAd(id);
-  if (order?.status === 'successful' && existing.submission_status) {
-    throw new ApiError(409, 'This campaign has been paid for and can no longer be edited.');
-  }
   const selectedPackage = input.packageCode ? getPackage(input.packageCode) : null;
   if (input.packageCode && !selectedPackage) {
     throw new ApiError(422, 'Choose a valid advertising package.');
@@ -396,7 +394,11 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
   return getAd(ownerId, id);
 }
 
-export async function transitionAd(ownerId: string, id: string, action: 'submit' | 'archive'): Promise<Ad> {
+export async function transitionAd(
+  ownerId: string,
+  id: string,
+  action: 'submit' | 'archive' | 'pause' | 'resume',
+): Promise<Ad> {
   const ad = await getAdRow(ownerId, id);
   if (!ad) throw new ApiError(404, 'Advertisement not found.');
   const now = isoNow();
@@ -423,6 +425,54 @@ export async function transitionAd(ownerId: string, id: string, action: 'submit'
         args: [newId(), id, ownerId, now, now, now, now],
       });
     });
+  } else if (action === 'pause') {
+    if (ad.archived_at || ad.status === 'archived') {
+      throw new ApiError(409, 'Archived advertisements cannot be paused.');
+    }
+    if (!['pending', 'processing', 'published'].includes(ad.submission_status || '')) {
+      throw new ApiError(409, 'Only a submitted advertisement can be paused.');
+    }
+    if (ad.paused_at) return getAd(ownerId, id);
+    // paused_at is the only state that changes. The order, payment record,
+    // purchased window and delivery history stay exactly as they were.
+    await run(
+      `UPDATE advertisements SET paused_at = ?, updated_at = ?
+        WHERE id = ? AND owner_id = ? AND archived_at IS NULL`,
+      [now, now, id, ownerId],
+    );
+    await recordCampaignEvent({
+      advertisementId: id,
+      eventType: 'advertisement_paused',
+      eventKey: `advertisement_paused:${now}`,
+      metadata: { reason: 'Paused by the advertiser.' },
+      at: now,
+    }).catch(() => undefined);
+  } else if (action === 'resume') {
+    if (ad.archived_at || ad.status === 'archived') {
+      throw new ApiError(409, 'Archived advertisements cannot be resumed.');
+    }
+    if (!ad.paused_at) return getAd(ownerId, id);
+    await transaction(async (tx) => {
+      await tx.execute({
+        sql: `UPDATE advertisements SET paused_at = NULL, updated_at = ?
+          WHERE id = ? AND owner_id = ?`,
+        args: [now, id, ownerId],
+      });
+      // A pending campaign becomes claimable immediately instead of waiting
+      // for a slot that was scheduled before it was paused.
+      await tx.execute({
+        sql: `UPDATE advertisement_submissions SET available_at = ?, updated_at = ?
+          WHERE advertisement_id = ? AND status = 'pending'`,
+        args: [now, now, id],
+      });
+    });
+    await recordCampaignEvent({
+      advertisementId: id,
+      eventType: 'advertisement_resumed',
+      eventKey: `advertisement_resumed:${now}`,
+      metadata: { reason: 'Resumed by the advertiser.' },
+      at: now,
+    }).catch(() => undefined);
   } else if (action === 'archive') {
     if (ad.submission_status === 'processing') {
       throw new ApiError(409, 'Distribution has started; this advertisement can no longer be archived.');
@@ -432,7 +482,8 @@ export async function transitionAd(ownerId: string, id: string, action: 'submit'
         // advertisements.status keeps its legacy CHECK vocabulary, so an
         // archived advertisement is stored as 'archived' while its submission
         // carries the 'cancelled' state shown to the customer.
-        sql: `UPDATE advertisements SET status = 'archived', archived_at = ?, updated_at = ?
+        sql: `UPDATE advertisements SET status = 'archived', archived_at = ?, paused_at = NULL,
+                updated_at = ?
           WHERE id = ? AND owner_id = ?`,
         args: [now, now, id, ownerId],
       });

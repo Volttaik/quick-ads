@@ -7,7 +7,7 @@ import { transitionAd } from '@/lib/db/ads';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const schema = z.object({ action: z.enum(['submit', 'archive']) });
+const schema = z.object({ action: z.enum(['submit', 'archive', 'pause', 'resume']) });
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function POST(request: NextRequest, context: RouteContext) {

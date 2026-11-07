@@ -50,6 +50,7 @@ export async function discoverAdvertisements(input: {
   const where = [
     "a.status = 'active'",
     'a.archived_at IS NULL',
+    'a.paused_at IS NULL',
     `NOT EXISTS (
        SELECT 1 FROM whatsapp_discovery_sends ds
         WHERE ds.phone = ? AND ds.advertisement_id = a.id

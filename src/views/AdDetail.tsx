@@ -70,6 +70,18 @@ export default function AdDetail() {
     }
   };
 
+  const togglePause = async () => {
+    setBusy(true);
+    try {
+      await adAction(ad.id, ad.paused ? 'resume' : 'pause');
+      toast.success(ad.paused ? 'Advertisement resumed' : 'Advertisement paused');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not update the advertisement.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const archive = async () => {
     setBusy(true);
     try {
@@ -99,8 +111,16 @@ export default function AdDetail() {
   const awaitingPayment = ad.submissionStatus === 'awaiting_payment';
   const legacyCampaign = !ad.package && ad.paymentStatus === null && !isDraft && !awaitingPayment;
   const unpaid = ad.paymentStatus !== 'successful' && !legacyCampaign;
-  const canEdit = isDraft || awaitingPayment || (ad.paymentStatus === null && ad.submissionStatus === 'pending');
-  const canArchive = isDraft || awaitingPayment || ad.submissionStatus === 'pending' || ad.submissionStatus === 'failed';
+  // Active and paused advertisements keep the same editing workflow; the
+  // WhatsApp service picks the corrected details up on the next batch.
+  const canEdit = ad.submissionStatus !== 'cancelled';
+  const canPause =
+    ['pending', 'processing', 'published'].includes(ad.submissionStatus) && !ad.paused;
+  const canResume = ad.paused && ad.submissionStatus !== 'cancelled';
+  const canArchive =
+    isDraft ||
+    awaitingPayment ||
+    ['pending', 'published', 'failed'].includes(ad.submissionStatus);
   const canDelete = ad.submissionStatus !== 'processing' && ad.submissionStatus !== 'published' && !ad.package;
   const failed = Number(ad.distribution.failed) || 0;
   const uniqueReached = Number(ad.distribution.uniqueReached ?? ad.reachedCount) || 0;
@@ -115,7 +135,7 @@ export default function AdDetail() {
         </div>
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            <StatusChip status={ad.submissionStatus} />
+            <StatusChip status={ad.submissionStatus} paused={ad.paused} />
             {isDraft && (
               <Button size="sm" variant="bordered" startContent={<CreditCard className="h-4 w-4" />} onPress={() => setPackageOpen(true)}>Choose package &amp; pay</Button>
             )}
@@ -123,6 +143,12 @@ export default function AdDetail() {
               <Button size="sm" color="primary" className="font-medium" isLoading={busy} startContent={<CreditCard className="h-4 w-4" />} onPress={() => void pay()}>
                 {ad.paymentStatus === 'failed' || ad.paymentStatus === 'abandoned' ? 'Retry payment' : 'Complete payment'}
               </Button>
+            )}
+            {canPause && (
+              <Button size="sm" variant="bordered" className="bg-background" isLoading={busy} onPress={() => void togglePause()}>Pause</Button>
+            )}
+            {canResume && (
+              <Button size="sm" variant="bordered" className="bg-background" isLoading={busy} onPress={() => void togglePause()}>Resume</Button>
             )}
             {canArchive && !isDraft && (
               <Button size="sm" variant="light" onPress={() => void archive()}>Archive</Button>

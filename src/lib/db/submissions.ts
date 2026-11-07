@@ -11,9 +11,9 @@ import {
   nextUtcMidnight,
   recordCampaignEvent,
   sentTodayForAdvertisement,
+  utcDayStart,
 } from '@/lib/db/campaigns';
 import { signedDownloadUrl } from '@/lib/storage/r2';
-import { publicTrackingUrl } from '@/lib/tracking';
 import type { SubmissionStatus, SubmissionSummary } from '@/lib/types';
 
 const LEASE_MINUTES = 15;
@@ -46,6 +46,7 @@ type SubmissionDetailRow = SubmissionRow & {
   instagram_url: string;
   facebook_url: string;
   other_social_url: string;
+  paused_at: string | null;
   media_key: string | null;
   media_type: 'image' | 'video' | null;
   mime_type: string | null;
@@ -58,6 +59,7 @@ type SubmissionDetailRow = SubmissionRow & {
   starts_at: string | null;
   ends_at: string | null;
   campaign_status: string | null;
+  daily_delivery_allowance: number | null;
 };
 
 export type SubmissionCampaign = {
@@ -96,8 +98,8 @@ export type SubmissionPayload = {
   packageAmountKobo: number;
   currency: string;
   media: { url: string; type: 'image' | 'video'; mimeType: string } | null;
-  /** Signed, campaign-specific advertisement click link. */
-  trackingUrl: string;
+  /** True when the advertiser paused the advertisement while this batch ran. */
+  paused: boolean;
   /** Purchased distribution window; null for legacy campaigns without an order. */
   campaign: SubmissionCampaign | null;
   /** Destinations already delivered for this submission (retry/restart safety). */
@@ -183,24 +185,55 @@ async function releaseExpiredLeases(now: string) {
 export async function claimSubmission(workerId: string): Promise<SubmissionPayload | null> {
   const now = isoNow();
   const lease = leaseTimestamp();
+  const dayStart = utcDayStart().toISOString();
   // A campaign whose purchased period has elapsed must not send again.
   await expireEndedCampaigns(now);
   await releaseExpiredLeases(now);
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const candidate = await one<{ id: string }>(
-      `SELECT s.id FROM advertisement_submissions s
-        LEFT JOIN advertisement_orders o ON o.advertisement_id = s.advertisement_id
-        JOIN advertisements a ON a.id = s.advertisement_id
-        WHERE s.status = 'pending' AND s.attempts < s.max_attempts
-          AND (s.available_at IS NULL OR s.available_at <= ?)
-          AND a.archived_at IS NULL
-          AND (o.id IS NULL OR o.status = 'successful')
-          AND (o.id IS NULL OR o.starts_at IS NULL OR o.starts_at <= ?)
-        ORDER BY s.submitted_at ASC LIMIT 1`,
-      [now, now],
-    );
-    if (!candidate) return null;
+  // The daily allowance is enforced here, in the scheduler, and not only in
+  // the WhatsApp service. A candidate that has already received its allowance
+  // today is skipped until the UTC day resets.
+  const candidates = await all<{
+    id: string;
+    order_id: string | null;
+    target_reach: number | null;
+    ends_at: string | null;
+    daily_delivery_allowance: number | null;
+    sent_today: number;
+    reached: number;
+  }>(
+    `SELECT s.id, o.id AS order_id, o.target_reach, o.ends_at, o.daily_delivery_allowance,
+        (SELECT COUNT(*) FROM advertisement_distributions d
+          WHERE d.advertisement_id = s.advertisement_id AND d.destination_type = 'recipient'
+            AND d.status IN ('sent', 'delivered', 'read') AND d.sent_at >= ?) AS sent_today,
+        (SELECT COUNT(DISTINCT d.destination_address) FROM advertisement_distributions d
+          WHERE d.advertisement_id = s.advertisement_id AND d.destination_type = 'recipient'
+            AND d.status IN ('sent', 'delivered', 'read')) AS reached
+       FROM advertisement_submissions s
+       LEFT JOIN advertisement_orders o ON o.advertisement_id = s.advertisement_id
+       JOIN advertisements a ON a.id = s.advertisement_id
+      WHERE s.status = 'pending' AND s.attempts < s.max_attempts
+        AND (s.available_at IS NULL OR s.available_at <= ?)
+        AND a.archived_at IS NULL
+        AND a.paused_at IS NULL
+        AND (o.id IS NULL OR o.status = 'successful')
+        AND (o.id IS NULL OR o.starts_at IS NULL OR o.starts_at <= ?)
+      ORDER BY s.submitted_at ASC LIMIT 25`,
+    [dayStart, now, now],
+  );
+
+  for (const candidate of candidates) {
+    if (candidate.order_id) {
+      const quota = calculateDailyQuota({
+        target: Number(candidate.target_reach) || 0,
+        reached: Number(candidate.reached) || 0,
+        endsAt: candidate.ends_at,
+        allowance: Number(candidate.daily_delivery_allowance) || undefined,
+      });
+      // A zero quota means the target is already met; the campaign is still
+      // claimed so the service can record its final result.
+      if (quota > 0 && Number(candidate.sent_today) >= quota) continue;
+    }
 
     const claimed = await run(
       `UPDATE advertisement_submissions
@@ -218,10 +251,11 @@ export async function claimSubmission(workerId: string): Promise<SubmissionPaylo
 export async function getSubmissionPayload(id: string): Promise<SubmissionPayload> {
   const row = await one<SubmissionDetailRow>(
     `SELECT s.*, a.title, a.description, a.category, a.contact_phone, a.website_url,
-            a.instagram_url, a.facebook_url, a.other_social_url,
+            a.instagram_url, a.facebook_url, a.other_social_url, a.paused_at,
             m.object_key AS media_key, m.kind AS media_type, m.mime_type,
             o.package_code, o.package_name, o.target_reach, o.amount_kobo, o.currency,
-            o.duration_days, o.starts_at, o.ends_at, o.campaign_status
+            o.duration_days, o.starts_at, o.ends_at, o.campaign_status,
+            o.daily_delivery_allowance
        FROM advertisement_submissions s
        JOIN advertisements a ON a.id = s.advertisement_id
        LEFT JOIN advertisement_orders o ON o.advertisement_id = a.id
@@ -271,6 +305,7 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
   };
   const targetReach = Number(row.target_reach) || 0;
   const durationDays = Number(row.duration_days) || 0;
+  const dailyAllowance = Number(row.daily_delivery_allowance) || undefined;
   const campaignStarted = Boolean(row.starts_at);
   const campaign = campaignStarted
     ? (() => {
@@ -286,6 +321,7 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
             target: targetReach,
             reached: uniqueReached,
             endsAt: row.ends_at,
+            allowance: dailyAllowance,
           }),
           sentToday,
           dailyRemaining: 0,
@@ -326,7 +362,7 @@ export async function getSubmissionPayload(id: string): Promise<SubmissionPayloa
           mimeType: row.mime_type || (row.media_type === 'video' ? 'video/mp4' : 'image/jpeg'),
         }
       : null,
-    trackingUrl: publicTrackingUrl(row.advertisement_id),
+    paused: Boolean(row.paused_at),
     campaign,
     alreadySent: sentRows.map((item) => ({ address: item.destination_address, type: item.destination_type })),
   };
@@ -483,7 +519,14 @@ export async function heartbeatSubmission(id: string, workerId: string) {
     [leaseTimestamp(), isoNow(), id, workerId],
   );
   if (result.rowsAffected === 0) throw new ApiError(409, 'This submission is no longer leased to the service.');
-  return { ok: true };
+  // Tell the service to stop the current batch when the advertiser paused the
+  // advertisement mid-run. The submission stays pending for a later resume.
+  const paused = await one<{ paused_at: string | null }>(
+    `SELECT a.paused_at FROM advertisement_submissions s
+       JOIN advertisements a ON a.id = s.advertisement_id WHERE s.id = ?`,
+    [id],
+  );
+  return { ok: true, paused: Boolean(paused?.paused_at) };
 }
 
 function sanitizeSummary(summary: DistributionSummary | undefined): DistributionSummary {
@@ -710,9 +753,12 @@ export async function recordSubmissionResult(input: {
     id: string;
     ends_at: string | null;
     target_reach: number | null;
-  }>('SELECT id, ends_at, target_reach FROM advertisement_orders WHERE advertisement_id = ?', [
-    row.advertisement_id,
-  ]);
+    daily_delivery_allowance: number | null;
+  }>(
+    `SELECT id, ends_at, target_reach, daily_delivery_allowance
+       FROM advertisement_orders WHERE advertisement_id = ?`,
+    [row.advertisement_id],
+  );
   const error = String(input.error || '').slice(0, 2000);
   const attempts = Number(row.attempts) || 0;
 
@@ -767,6 +813,7 @@ export async function recordSubmissionResult(input: {
       target: Number(summary.target) || 0,
       reached: Number(summary.uniqueReached) || 0,
       endsAt: order?.ends_at || null,
+      allowance: Number(order?.daily_delivery_allowance) || undefined,
     });
     // The day's slice may be complete, or there may be eligible recipients
     // waiting for the next short batch interval. In both cases the next run is

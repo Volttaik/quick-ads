@@ -37,7 +37,10 @@ const statusColor: Record<AdStatus, 'success' | 'warning' | 'primary' | 'default
   draft: 'default', awaiting_payment: 'warning', pending: 'primary', processing: 'warning',
   published: 'success', failed: 'danger', cancelled: 'default',
 };
-export function StatusChip({ status }: { status: AdStatus }) {
+export function StatusChip({ status, paused = false }: { status: AdStatus; paused?: boolean }) {
+  if (paused) {
+    return <Chip size="sm" variant="flat" color="warning">Paused</Chip>;
+  }
   return <Chip size="sm" variant="flat" color={statusColor[status]} className="capitalize">{status.replace(/_/g, ' ')}</Chip>;
 }
 
@@ -64,7 +67,7 @@ export function AdCard({ ad }: { ad: Ad }) {
       <Card as={Link} href={`/app/ads/${ad.id}`} shadow="sm" className="block border border-default-200 transition-shadow hover:shadow-md">
         <Thumb ad={ad} className="aspect-[4/3]" />
         <CardBody className="gap-1 p-4">
-          <div className="flex items-center justify-between"><span className="text-xs text-default-500">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : 'Not submitted'}</span><StatusChip status={ad.submissionStatus} /></div>
+          <div className="flex items-center justify-between"><span className="text-xs text-default-500">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : 'Not submitted'}</span><StatusChip status={ad.submissionStatus} paused={ad.paused} /></div>
           <p className="truncate font-medium">{ad.title}</p>
           <p className="line-clamp-2 text-sm text-default-500">{ad.message}</p>
           {ad.campaign && ad.campaign.targetReach > 0 && (

@@ -35,26 +35,44 @@ export function campaignEnd(startIso: string, durationDays: number) {
 }
 
 /**
- * The number of unique individual sends allowed today. It is the remaining
- * target spread over the days left, so a 1,000-recipient campaign over a month
- * sends a small daily slice instead of the whole audience at once. It never
- * drops below one while the campaign is still running.
+ * Every advertisement is entitled to at least this many deliveries per UTC
+ * day. Entry-level advertising previously received only a handful of messages
+ * a day; the allowance raises that floor to ten while larger campaigns keep
+ * their faster pacing. The daily window resets at UTC midnight through the
+ * same sent_today counting every other campaign limit uses.
+ */
+export const MIN_DAILY_DELIVERIES = 10;
+
+/**
+ * The number of individual sends allowed today. It is the remaining target
+ * spread over the days left, so a 1,000-recipient campaign over a month sends
+ * a small daily slice instead of the whole audience at once. It never drops
+ * below the daily allowance (10) or below one while the campaign is running.
  */
 export function calculateDailyQuota(input: {
   target: number;
   reached: number;
   endsAt: string | null;
+  /** Snapshot from the order; defaults to the platform allowance. */
+  allowance?: number;
   now?: Date;
 }) {
   const target = Math.max(0, Math.trunc(Number(input.target) || 0));
   const reached = Math.max(0, Math.trunc(Number(input.reached) || 0));
   const remaining = Math.max(0, target - reached);
   if (remaining === 0) return 0;
+  const allowance = Math.max(
+    1,
+    Math.trunc(Number(input.allowance) || MIN_DAILY_DELIVERIES),
+  );
   const now = input.now || new Date();
   const end = input.endsAt ? Date.parse(input.endsAt) : Number.NaN;
-  if (!Number.isFinite(end)) return remaining;
-  const daysLeft = Math.max(1, Math.ceil((end - now.getTime()) / 86_400_000));
-  return Math.max(1, Math.ceil(remaining / Math.min(daysLeft, 365)));
+  const pacing = Number.isFinite(end)
+    ? Math.max(1, Math.ceil(remaining / Math.min(Math.max(1, Math.ceil((end - now.getTime()) / 86_400_000)), 365)))
+    : remaining;
+  // The allowance is a floor, never a cap: a campaign that needs more than ten
+  // deliveries a day to honour its purchased window keeps its pacing.
+  return Math.min(remaining, Math.max(allowance, pacing));
 }
 
 export async function sentTodayForAdvertisement(advertisementId: string, now: Date = new Date()) {

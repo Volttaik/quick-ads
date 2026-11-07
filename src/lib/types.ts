@@ -136,6 +136,10 @@ export type Ad = {
   status: AdStatus;
   /** Distribution state owned by the WhatsApp service, not the advertiser. */
   submissionStatus: SubmissionStatus | 'draft';
+  /** True while the advertiser has paused distribution. */
+  paused: boolean;
+  /** When distribution was paused; null when the advertisement is running. */
+  pausedAt: string | null;
   submittedAt: string | null;
   processingStartedAt: string | null;
   completedAt: string | null;

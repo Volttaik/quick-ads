@@ -21,6 +21,7 @@ import type {
 type ReportOrderRow = {
   package_name: string | null;
   target_reach: number | null;
+  daily_delivery_allowance: number | null;
   duration_days: number | null;
   starts_at: string | null;
   ends_at: string | null;
@@ -104,6 +105,10 @@ function eventTitle(type: string) {
       return 'Campaign period ended';
     case 'campaign_failed':
       return 'Campaign stopped';
+    case 'advertisement_paused':
+      return 'Advertisement paused';
+    case 'advertisement_resumed':
+      return 'Advertisement resumed';
     default:
       return 'Campaign activity';
   }
@@ -146,6 +151,11 @@ function eventDescription(type: string, metadata: Record<string, unknown>) {
   if (type === 'campaign_failed') {
     return String(metadata.reason || 'Distribution could not continue.');
   }
+  if (type === 'advertisement_paused' || type === 'advertisement_resumed') {
+    return type === 'advertisement_paused'
+      ? 'Distribution is paused. The next batch will not be claimed until the advertisement is resumed.'
+      : 'Distribution resumed. The next batch is eligible for the normal schedule.';
+  }
   return '';
 }
 
@@ -158,7 +168,8 @@ export async function getCampaignReport(input: {
   // Advertisements distributed before paid campaigns have no order but still
   // deserve an honest report from their delivery records.
   const order = await one<ReportOrderRow>(
-    `SELECT o.package_name, o.target_reach, o.duration_days, o.starts_at, o.ends_at,
+    `SELECT o.package_name, o.target_reach, o.daily_delivery_allowance,
+            o.duration_days, o.starts_at, o.ends_at,
             o.campaign_status, o.paid_at, o.status,
             a.created_at, s.submitted_at, s.available_at,
             s.status AS submission_status
@@ -376,7 +387,12 @@ export async function getCampaignReport(input: {
     shortfall: target > 0 ? Math.max(0, target - reached) : 0,
     dailyQuota:
       target > 0 && campaignOpen
-        ? calculateDailyQuota({ target, reached, endsAt: order.ends_at })
+        ? calculateDailyQuota({
+            target,
+            reached,
+            endsAt: order.ends_at,
+            allowance: Number(order.daily_delivery_allowance) || undefined,
+          })
         : 0,
   };
   return {
