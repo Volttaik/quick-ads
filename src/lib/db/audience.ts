@@ -2,6 +2,7 @@ import 'server-only';
 
 import { ApiError } from '@/lib/api';
 import { all, isoNow, newId, one, run } from '@/lib/db/client';
+import { syncGroupParticipants, syncParticipantConsent } from '@/lib/db/participants';
 import { getWhatsAppSettings } from '@/lib/db/whatsapp-settings';
 
 export type AudienceStatus = 'pending' | 'subscribed' | 'unsubscribed';
@@ -44,6 +45,8 @@ export type AudienceGroupRow = {
   joined_at: string | null;
   metadata: string;
   last_posted_at: string | null;
+  last_synced_at: string | null;
+  sync_error: string;
   created_at: string;
   updated_at: string;
 };
@@ -101,6 +104,9 @@ export function serializeGroup(row: AudienceGroupRow) {
     lastSeenAt: row.last_seen_at,
     joinedAt: row.joined_at,
     lastPostedAt: row.last_posted_at,
+    lastSyncedAt: row.last_synced_at || null,
+    syncStatus: row.sync_error ? 'error' : row.last_synced_at ? 'synced' : 'pending',
+    syncError: row.sync_error || '',
     metadata: parseGroupMetadata(row.metadata),
   };
 }
@@ -172,6 +178,16 @@ export async function optInAudience(input: {
       ],
     );
     const updated = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE id = ?', [existing.id]);
+    // Mirror the explicit opt-in into the group participant directory. Group
+    // membership is never consent; this only reflects the intent the person
+    // expressed directly to the bot.
+    await syncParticipantConsent({
+      phone,
+      consent: 'subscribed',
+      source,
+      whatsappId,
+      displayName: displayName || existing.display_name,
+    }).catch(() => undefined);
     return {
       recipient: serializeAudience(updated || existing),
       alreadySubscribed: existing.consent_status === 'subscribed',
@@ -207,6 +223,13 @@ export async function optInAudience(input: {
     ],
   );
   const inserted = await one<AudienceRow>('SELECT * FROM whatsapp_audience WHERE id = ?', [id]);
+  await syncParticipantConsent({
+    phone,
+    consent: 'subscribed',
+    source,
+    whatsappId,
+    displayName,
+  }).catch(() => undefined);
   return {
     recipient: serializeAudience(inserted!),
     alreadySubscribed: false,
@@ -270,6 +293,9 @@ export async function optOutAudience(phone: string, source = 'whatsapp_message')
        VALUES (?, ?, ?, 'unsubscribed', ?, ?, 'stopped', ?, ?, ?)`,
       [id, normalized, source, now, now, now, now, now],
     );
+    await syncParticipantConsent({ phone: normalized, consent: 'unsubscribed', source }).catch(
+      () => undefined,
+    );
     return { unsubscribed: true, recipient: null };
   }
   await run(
@@ -277,6 +303,9 @@ export async function optOutAudience(phone: string, source = 'whatsapp_message')
             subscription_status = 'stopped', unsubscribed_at = ?, last_interaction_at = ?, updated_at = ?
       WHERE id = ?`,
     [source, now, now, now, existing.id],
+  );
+  await syncParticipantConsent({ phone: normalized, consent: 'unsubscribed', source }).catch(
+    () => undefined,
   );
   return { unsubscribed: true, recipient: serializeAudience(existing) };
 }
@@ -404,11 +433,20 @@ export async function syncGroups(
     allowsPromotions?: boolean;
     announce?: boolean;
     botIsAdmin?: boolean;
+    participants?: Array<{
+      id?: string;
+      lid?: string;
+      phoneNumber?: string;
+      name?: string;
+      admin?: string;
+    }>;
+    fingerprint?: string;
   }>,
-  options: { autoApprove?: boolean } = {},
+  options: { autoApprove?: boolean; fullSync?: boolean; removedGroupIds?: string[] } = {},
 ) {
   const now = isoNow();
   const seen: string[] = [];
+  const allGroups = await all<AudienceGroupRow>('SELECT * FROM whatsapp_broadcast_groups');
   for (const group of groups.slice(0, 500)) {
     const jid = String(group.whatsappGroupId || '').trim().slice(0, 120);
     if (!jid || !jid.includes('@g.us')) continue;
@@ -419,6 +457,10 @@ export async function syncGroups(
       announce: group.announce === true,
       botIsAdmin: group.botIsAdmin === true,
     });
+    // A group only counts as participant-synced when this request carried a
+    // participant snapshot; an unchanged group is skipped by the bot.
+    const syncedAt = Array.isArray(group.participants) ? now : null;
+    const fingerprint = String(group.fingerprint || '').slice(0, 200);
     const existing = await one<AudienceGroupRow>(
       'SELECT * FROM whatsapp_broadcast_groups WHERE whatsapp_group_id = ?',
       [jid],
@@ -455,6 +497,9 @@ export async function syncGroups(
       await run(
         `UPDATE whatsapp_broadcast_groups SET name = ?, member_count = ?, status = 'joined',
                 authorized = ?, approval_status = ?, allows_promotions = ?, metadata = ?,
+                last_synced_at = COALESCE(?, last_synced_at),
+                participant_fingerprint = CASE WHEN ? = '' THEN participant_fingerprint ELSE ? END,
+                sync_error = '',
                 joined_at = COALESCE(joined_at, ?), last_seen_at = ?, updated_at = ?
           WHERE id = ?`,
         [
@@ -464,6 +509,9 @@ export async function syncGroups(
           approval,
           allows,
           metadata,
+          syncedAt,
+          fingerprint,
+          fingerprint,
           now,
           now,
           now,
@@ -475,8 +523,9 @@ export async function syncGroups(
       await run(
         `INSERT INTO whatsapp_broadcast_groups
           (id, whatsapp_group_id, name, member_count, status, authorized, approval_status,
-           allows_promotions, metadata, joined_at, last_seen_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'joined', ?, ?, ?, ?, ?, ?, ?, ?)`,
+           allows_promotions, metadata, joined_at, last_seen_at, last_synced_at,
+           participant_fingerprint, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'joined', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           newId(),
           jid,
@@ -488,6 +537,8 @@ export async function syncGroups(
           metadata,
           now,
           now,
+          syncedAt,
+          fingerprint,
           now,
           now,
         ],
@@ -495,12 +546,21 @@ export async function syncGroups(
     }
   }
 
-  // A group the account is no longer a participant of must not receive ads.
-  // Skip the sweep when the sync was truncated, so groups beyond the batch
-  // limit are not marked as left by mistake.
-  if (groups.length < 500) {
-    const existing = await all<AudienceGroupRow>('SELECT * FROM whatsapp_broadcast_groups');
-    for (const group of existing) {
+  // Explicitly-reported removals are always safe to apply, including during
+  // an incremental sync where the payload contains only changed groups.
+  for (const removed of (options.removedGroupIds || []).slice(0, 500)) {
+    const groupJid = String(removed || '').trim().slice(0, 120);
+    if (!groupJid.includes('@g.us')) continue;
+    await run(
+      "UPDATE whatsapp_broadcast_groups SET status = 'left', authorized = 0, approval_status = 'rejected', updated_at = ? WHERE whatsapp_group_id = ?",
+      [now, groupJid],
+    );
+  }
+
+  // A full reconciliation may mark absent groups as left. An incremental sync
+  // only carries changed groups, so it must never sweep the rest.
+  if (options.fullSync === true && groups.length < 500) {
+    for (const group of allGroups) {
       if (seen.includes(group.whatsapp_group_id) || group.status === 'left') continue;
       await run(
         "UPDATE whatsapp_broadcast_groups SET status = 'left', authorized = 0, updated_at = ? WHERE id = ?",
@@ -509,7 +569,15 @@ export async function syncGroups(
     }
   }
 
-  return listGroups();
+  // Participant membership is synchronized only for the groups in this
+  // request. The website keeps consent separate, so membership can never turn
+  // into private advertising eligibility.
+  const participantSync = await syncGroupParticipants(groups, {
+    fullSync: options.fullSync === true,
+    removedGroupIds: options.removedGroupIds || [],
+  });
+
+  return { groups: await listGroups(), participantSync };
 }
 
 export async function listGroups(onlyAuthorized = false) {

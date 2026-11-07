@@ -74,9 +74,9 @@ archive (unpaid) ─────────────────────
   never does.
 - Large campaigns are distributed in batches. The bot reports `deferred` after
   each batch; the submission stays `pending`, progress is preserved, and the
-  next batch resumes with recipients who have not received the advert. A
-  recipient's daily and rolling seven-day limits are enforced from delivery
-  records before every send.
+  next batch resumes with recipients who have not received the advert. Before
+  every send, delivery records enforce a rolling 48-hour minimum spacing plus
+  the recipient's daily and rolling seven-day limits.
 
 ## Security model
 
@@ -91,10 +91,11 @@ archive (unpaid) ─────────────────────
 - R2 uploads use short-lived presigned PUT URLs with type and size validation.
   The bot receives a public or presigned download URL from the website; it never
   assumes a private object is public.
-- The bot distributes only to recipients who opted in **and** are approved,
-  plus groups the owner authorized. `DISTRIBUTION_RECIPIENTS` cannot add a
-  number that has not opted in. Group membership is never harvested for private
-  advertising; `STOP` excludes a number immediately, including mid-batch.
+- The bot distributes private ads to active group participants and to
+  approved subscribers. Every private message tells the recipient to reply
+  `STOP` to stop; `STOP` excludes a number immediately, including mid-batch.
+  `DISTRIBUTION_RECIPIENTS` can still add a one-off number. Groups are posted
+  to only when the owner authorized them.
 - `advertisement_distributions` rows are written as each destination succeeds
   and are returned as `alreadySent` on a retry, so a failed attempt or service
   restart cannot send the same advertisement twice. Status views are never

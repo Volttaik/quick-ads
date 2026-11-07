@@ -2,6 +2,7 @@ import { type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { ApiError, errorResponse, json } from '@/lib/api';
 import { verifyInternalRequest } from '@/lib/security/hmac';
+import { applyIntroReceipts } from '@/lib/db/contacts';
 import { applyDeliveryReceipts } from '@/lib/db/submissions';
 
 export const runtime = 'nodejs';
@@ -24,7 +25,13 @@ export async function POST(request: NextRequest) {
     verifyInternalRequest(request, rawBody);
     const parsed = schema.safeParse(JSON.parse(rawBody || '{}'));
     if (!parsed.success) throw new ApiError(422, 'A valid receipt list is required.');
-    return json(await applyDeliveryReceipts(parsed.data.receipts));
+    // A receipt belongs either to a campaign advertisement or to the
+    // first-contact introduction. Both records are updated idempotently.
+    const [distribution, intro] = await Promise.all([
+      applyDeliveryReceipts(parsed.data.receipts),
+      applyIntroReceipts(parsed.data.receipts),
+    ]);
+    return json({ updated: distribution.updated, introsUpdated: intro.updated });
   } catch (error) {
     return errorResponse(error);
   }

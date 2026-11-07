@@ -3,6 +3,7 @@ import 'server-only';
 import { ApiError } from '@/lib/api';
 import { all, batch, isoNow, newId, one, run } from '@/lib/db/client';
 import { createNotification } from '@/lib/db/notifications';
+import { markParticipantAdvertisement } from '@/lib/db/participants';
 import { markAudienceAdvertisement } from '@/lib/db/audience';
 import {
   calculateDailyQuota,
@@ -395,6 +396,13 @@ export async function recordDestinationSent(input: {
         input.destination.recipientId,
         now,
       );
+      // Only a previously-failed row becoming sent is a new delivery; a
+      // duplicate report must not inflate the participant's history.
+      if (existing.status === 'failed') {
+        await markParticipantAdvertisement(input.destination.address, row.advertisement_id).catch(
+          () => undefined,
+        );
+      }
     }
     return { ok: true, duplicate: existing.status !== 'failed' };
   }
@@ -419,6 +427,9 @@ export async function recordDestinationSent(input: {
   );
   if (input.destination.type === 'recipient') {
     await markRecipientAdvertisement(row.advertisement_id, input.destination.recipientId, now);
+    await markParticipantAdvertisement(input.destination.address, row.advertisement_id).catch(
+      () => undefined,
+    );
   }
   if (input.destination.type === 'group' && input.destination.address) {
     await run(
