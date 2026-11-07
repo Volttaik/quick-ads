@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { timingSafeEqual } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import { ZodError, type ZodSchema } from 'zod';
 
@@ -16,6 +17,13 @@ export class ApiError extends Error {
 
 export function json<T>(data: T, status = 200) {
   return NextResponse.json(data, { status });
+}
+
+/** Constant-time comparison for worker and webhook secrets. */
+export function timingSafeEqualText(provided: string, expected: string) {
+  const left = Buffer.from(String(provided || ''), 'utf8');
+  const right = Buffer.from(String(expected || ''), 'utf8');
+  return left.length === right.length && left.length > 0 && timingSafeEqual(left, right);
 }
 
 export function errorResponse(error: unknown) {

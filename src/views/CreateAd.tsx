@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Check, CreditCard, UploadCloud, MessageCircle } from 'lucide-react';
+import { Check, CreditCard, UploadCloud, MessageSquare, Smartphone } from 'lucide-react';
 import { Button, Card, CardBody, Input, Select, SelectItem, Textarea } from '@heroui/react';
 import { PageHeader, Panel } from '@/components/ui';
 import QuickAdsBanner from '@/components/QuickAdsBanner';
@@ -54,6 +54,10 @@ export default function CreateAd() {
   const [busy, setBusy] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
+  const [smsPreview, setSmsPreview] = useState<{
+    sms: { body: string; encoding: 'gsm7' | 'unicode'; characters: number; pages: number; remainingOnPage: number };
+    pricing: { eligibleRecipients: number; estimatedCostKobo: number; priceKobo: number; marginPercent: number; costPerPageKobo: number };
+  } | null>(null);
 
   const alreadyPaid = existing?.paymentStatus === 'successful';
   // Campaigns submitted before paid packages existed have no order and are
@@ -93,6 +97,33 @@ export default function CreateAd() {
       setForm((current) => ({ ...current, contactPhone: profile.phone }));
     }
   }, [id, profile, form.contactPhone]);
+
+  // Exact SMS preview from the server: real page count (GSM-7 vs Unicode),
+  // provider cost and remaining eligible recipients.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!form.title.trim() && !form.message.trim()) {
+        setSmsPreview(null);
+        return;
+      }
+      fetch('/api/sms/preview', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          title: form.title,
+          message: form.message,
+          websiteUrl: form.websiteUrl,
+          contactPhone: form.contactPhone,
+          packageCode: packageCode || undefined,
+          advertisementId: id,
+        }),
+      })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data) => setSmsPreview(data))
+        .catch(() => undefined);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [form.title, form.message, form.websiteUrl, form.contactPhone, packageCode, id]);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -189,10 +220,6 @@ export default function CreateAd() {
       setErrors(fields);
       return;
     }
-    if (!saveAsDraft && !file && !existing?.mediaUrl) {
-      setServerError('Upload an advertisement image before submitting.');
-      return;
-    }
     if (!saveAsDraft && !packageCode) {
       setServerError('Choose an advertising package to continue.');
       return;
@@ -250,7 +277,6 @@ export default function CreateAd() {
     return <div className="py-20 text-center text-sm text-default-500">Advertisement not found.</div>;
   }
 
-  const previewSrc = preview || '/ad-placeholder.svg';
   const detailsComplete =
     form.title.trim().length >= 3 &&
     form.message.trim().length >= 10 &&
@@ -261,18 +287,18 @@ export default function CreateAd() {
   return (
     <div className="relative isolate flex flex-col gap-6 [&>*:not(img)]:relative">
       <img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/cBmcsZfAP2tUCeJ7QZdEkb/img_H4MIKyVc9joyDi4e.jpg" alt="Character writing with a pen" className="character pointer-events-none absolute -top-4 right-0 -z-0 hidden h-[340px] w-auto opacity-95 md:block lg:h-[400px]" />
-      <PageHeader eyebrow={existing ? 'Edit advertisement' : 'New submission'} title={existing ? 'Edit your advertisement' : 'Submit an advertisement'} subtitle="Upload your creative, choose an advertising package and pay once. Quick Ads then distributes the advertisement through its own WhatsApp service." />
+      <PageHeader eyebrow={existing ? 'Edit campaign' : 'New SMS campaign'} title={existing ? 'Edit your SMS advertisement' : 'Create an SMS advertisement'} subtitle="Write your advertisement, choose an advertising package and pay once. Quick Ads validates consent and delivers the message through BulkSMS Nigeria." />
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="flex flex-col gap-4">
-          <Panel title="Media">
-            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-large border border-dashed border-default-300 bg-default-50 px-6 py-10 text-center transition-colors hover:border-primary">
+          <Panel title="Creative (optional)">
+            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-large border border-dashed border-default-300 bg-default-50 px-6 py-8 text-center transition-colors hover:border-primary">
               {preview ? (
-                <img src={preview} alt="Selected advertisement media" className="mb-2 max-h-64 rounded-medium object-contain" />
+                <img src={preview} alt="Selected advertisement creative" className="mb-2 max-h-48 rounded-medium object-contain" />
               ) : (
                 <UploadCloud className="h-8 w-8 text-default-400" />
               )}
-              <p className="text-sm font-medium">{file?.name || (preview ? 'Replace media' : 'Click to upload an image')}</p>
-              <p className="text-xs text-default-500">Image · ≤ 10 MB</p>
+              <p className="text-sm font-medium">{file?.name || (preview ? 'Replace image' : 'Upload an image (optional)')}</p>
+              <p className="text-xs text-default-500">SMS is text-only. A creative is used on your public advertisement page and is never required for delivery.</p>
               <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={pickMedia} />
             </label>
           </Panel>
@@ -298,6 +324,18 @@ export default function CreateAd() {
                 <Input label="Facebook (optional)" labelPlacement="outside" placeholder="facebook.com/…" variant="bordered" value={form.facebookUrl || ''} onValueChange={(value) => set('facebookUrl', value)} isInvalid={!!errors.facebookUrl} errorMessage={errors.facebookUrl} />
                 <Input label="Other social link (optional)" labelPlacement="outside" placeholder="https://…" variant="bordered" value={form.otherSocialUrl || ''} onValueChange={(value) => set('otherSocialUrl', value)} isInvalid={!!errors.otherSocialUrl} errorMessage={errors.otherSocialUrl} />
               </div>
+            </div>
+          </Panel>
+
+          <Panel title="Eligible audience">
+            <div className="flex flex-col gap-3 text-sm">
+              <p className="text-default-500">Quick Ads only sends to contacts with recorded consent, an approved request and no Do-Not-Disturb registration. Suppressed numbers are always excluded.</p>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <div className="rounded-medium border border-default-200 px-3 py-2"><p className="text-[11px] uppercase tracking-wide text-default-500">Eligible now</p><p className="mt-0.5 text-lg font-semibold">{smsPreview?.pricing.eligibleRecipients ?? '—'}</p></div>
+                <div className="rounded-medium border border-default-200 px-3 py-2"><p className="text-[11px] uppercase tracking-wide text-default-500">SMS pages</p><p className="mt-0.5 text-lg font-semibold">{smsPreview?.sms.pages ?? '—'}</p></div>
+                <div className="rounded-medium border border-default-200 px-3 py-2"><p className="text-[11px] uppercase tracking-wide text-default-500">Delivery</p><p className="mt-0.5 text-lg font-semibold">Bulk SMS</p></div>
+              </div>
+              <p className="text-xs text-default-500">Your package target is {packageCode ? (PACKAGES.find((item) => item.code === packageCode)?.targetReach ?? 0) : 'set when you choose a package'} recipients. Recipients are paced across the purchased campaign window.</p>
             </div>
           </Panel>
 
@@ -365,28 +403,33 @@ export default function CreateAd() {
           </div>
         </div>
         <div className="lg:sticky lg:top-24 lg:h-fit">
-          <p className="mb-3 text-sm font-medium text-default-500">WhatsApp preview</p>
-          <Card shadow="sm" className="border border-default-200 bg-[#efeae2]">
+          <p className="mb-3 flex items-center gap-1.5 text-sm font-medium text-default-500"><Smartphone className="h-4 w-4" />SMS preview</p>
+          <Card shadow="sm" className="border border-default-200 bg-default-50">
             <CardBody className="p-3">
-              <div className="rounded-medium rounded-tl-none bg-white p-2 shadow-sm">
-                <div className="flex aspect-square items-end justify-center overflow-hidden rounded-small bg-gradient-to-b from-orange-50 to-default-100">
-                  {preview ? (
-                    <img src={preview} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    <img src={previewSrc} alt="" className="character h-[92%] w-auto" />
-                  )}
-                </div>
-                <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-primary">New on Quick Ads ✨</p>
-                <p className="mt-0.5 text-sm font-semibold text-zinc-900">{form.title || 'Your ad title'}</p>
-                <p className="line-clamp-3 text-xs text-zinc-600">{form.message || 'Your message will appear here.'}</p>
-                <p className="mt-1 text-sm font-semibold text-zinc-900">{form.contactPhone || 'Contact phone'}</p>
-                <div className="mt-2 flex items-center justify-center gap-1.5 border-t border-zinc-100 pt-2 text-sm font-medium text-sky-600"><MessageCircle className="h-4 w-4" />Contact on WhatsApp</div>
+              <div className="rounded-large rounded-tl-sm border border-default-200 bg-white p-3 shadow-sm">
+                <div className="flex items-center gap-1.5 border-b border-default-100 pb-2 text-xs font-medium text-default-500"><MessageSquare className="h-3.5 w-3.5" />Quick Ads</div>
+                <p className="mt-2 whitespace-pre-line break-words text-sm text-zinc-800">
+                  {smsPreview?.sms.body || form.message || 'Your advertisement SMS will appear here.'}
+                </p>
               </div>
+              <div className="mt-3 flex items-center justify-between text-xs text-default-500">
+                <span>{smsPreview?.sms.encoding === 'unicode' ? 'Unicode' : 'GSM-7'} · {smsPreview?.sms.characters ?? 0} characters</span>
+                <span className="font-medium text-foreground">{smsPreview?.sms.pages ?? 0} SMS page{(smsPreview?.sms.pages ?? 0) === 1 ? '' : 's'}</span>
+              </div>
+              {smsPreview && smsPreview.sms.pages > 1 && (
+                <p className="mt-1 text-[11px] text-warning-600">This message is longer than one SMS page, so each recipient consumes {smsPreview.sms.pages} pages.</p>
+              )}
             </CardBody>
           </Card>
+          {selectedPackage && smsPreview && (
+            <div className="mt-3 flex flex-col gap-1 text-xs text-default-500">
+              <p>Price {formatNaira(selectedPackage.price)} · estimated provider cost {formatNaira(smsPreview.pricing.estimatedCostKobo / 100)}.</p>
+              <p>Estimated margin {formatNaira((selectedPackage.price * 100 - smsPreview.pricing.estimatedCostKobo) / 100)} ({smsPreview.pricing.marginPercent}%). Reach figures are targets, not guaranteed deliveries.</p>
+            </div>
+          )}
           {selectedPackage && (
             <p className="mt-3 text-xs text-default-500">
-              Aimed at {selectedPackage.targetReach}+ recipients over {selectedPackage.durationDays} days. Reach figures are targets, not guaranteed views.
+              Aimed at {selectedPackage.targetReach}+ consented recipients over {selectedPackage.durationDays} days.
             </p>
           )}
         </div>

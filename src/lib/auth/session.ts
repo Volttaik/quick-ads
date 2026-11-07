@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { all, newId, one, run } from '@/lib/db/client';
+import { isAdminEmail } from '@/lib/auth/admin';
 import type { Profile } from '@/lib/types';
 
 export const SESSION_COOKIE = 'qa_session';
@@ -58,6 +59,7 @@ export function toProfile(row: UserRow): Profile {
     location: row.location,
     whatsapp: row.whatsapp,
     avatar: avatarUrl(row.avatar_key),
+    isAdmin: isAdminEmail(row.email),
   };
 }
 

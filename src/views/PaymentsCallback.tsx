@@ -93,7 +93,7 @@ export default function PaymentsCallback() {
                 {successful
                   ? result.duplicate
                     ? 'A second payment was received, but this campaign was already paid for. No duplicate advertisement or campaign was created.'
-                    : 'Your campaign is queued for WhatsApp distribution. You can follow its progress on the advertisement page.'
+                    : 'Your campaign is queued for SMS distribution. You can follow its progress on the advertisement page.'
                   : pending
                     ? 'Paystack has not confirmed this transaction yet. The webhook will update the campaign automatically once it does.'
                     : result.message || 'The payment was not successful. You can retry from the advertisement page without creating a duplicate campaign.'}
@@ -117,7 +117,7 @@ export default function PaymentsCallback() {
       </Card>
       <Panel title="What happens next">
         <p className="text-sm text-default-500">
-          A successful payment marks the order as paid and adds the advertisement to the WhatsApp service queue once. Sending is automated and reported honestly: reach is measured from unique recipients actually messaged, not from an invented view count.
+          A successful payment marks the order as paid and adds the advertisement to the SMS queue once. Sending is automated and reported honestly: reach is measured from unique recipients actually messaged, and delivery only from provider delivery reports.
         </p>
       </Panel>
     </div>

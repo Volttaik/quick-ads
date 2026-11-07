@@ -135,7 +135,7 @@ export default function Profile() {
         </CardBody>
       </Card>
       <Panel title="Profile details">
-        <div className="grid gap-5 md:grid-cols-2">{field('name', 'Full name')}{field('business', 'Business name')}{field('email', 'Email')}{field('whatsapp', 'WhatsApp number')}{field('phone', 'Phone')}{field('location', 'Location')}</div>
+        <div className="grid gap-5 md:grid-cols-2">{field('name', 'Full name')}{field('business', 'Business name')}{field('email', 'Email')}{field('whatsapp', 'Phone number')}{field('phone', 'Phone')}{field('location', 'Location')}</div>
         <Textarea className="mt-5" label="Bio" labelPlacement="outside" variant="bordered" value={form.bio} onValueChange={(value) => set('bio', value)} maxLength={500} />
         <p className="mt-1 text-xs text-default-400">Email addresses are tied to your login and cannot be changed here.</p>
         <div className="mt-6 flex gap-2"><Button color="primary" className="font-medium" isLoading={saveBusy} onPress={() => void save()}>Save changes</Button><Button variant="light" onPress={() => { setForm(profile); setErrors({}); }}>Reset</Button></div>

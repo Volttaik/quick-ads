@@ -12,8 +12,10 @@ export type OwnerAnalytics = {
   failed: number;
   totalSent: number;
   totalDelivered: number;
-  totalRead: number;
-  totalStatusViews: number;
+  totalFailed: number;
+  totalPages: number;
+  totalCostKobo: number;
+  deliveryRate: number;
   activity: { day: string; submitted: number; published: number }[];
   topAds: { id: string; title: string; sent: number; submitted: number }[];
 };
@@ -23,22 +25,29 @@ export async function getOwnerAnalytics(ownerId: string, days: number): Promise<
   since.setUTCHours(0, 0, 0, 0);
   since.setUTCDate(since.getUTCDate() - (days - 1));
 
-  const deliveryTotals = await one<{ sent: number; delivered: number; read: number; status_views: number }>(
+  const deliveryTotals = await one<{
+    sent: number;
+    delivered: number;
+    failed: number;
+    pages: number;
+    cost_kobo: number;
+  }>(
     `SELECT
-      COALESCE(SUM(CASE WHEN d.status IN ('sent', 'delivered', 'read') THEN 1 ELSE 0 END), 0) AS sent,
-      COALESCE(SUM(CASE WHEN d.status IN ('delivered', 'read') THEN 1 ELSE 0 END), 0) AS delivered,
-      COALESCE(SUM(CASE WHEN d.read_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS read,
-      COALESCE(SUM(CASE WHEN d.viewed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS status_views
-     FROM advertisement_distributions d JOIN advertisements a ON a.id = d.advertisement_id
-    WHERE a.owner_id = ? AND d.sent_at >= ?`,
+      COALESCE(SUM(CASE WHEN m.status IN ('submitted','accepted','delivered') THEN 1 ELSE 0 END), 0) AS sent,
+      COALESCE(SUM(CASE WHEN m.status = 'delivered' THEN 1 ELSE 0 END), 0) AS delivered,
+      COALESCE(SUM(CASE WHEN m.status IN ('failed','rejected') THEN 1 ELSE 0 END), 0) AS failed,
+      COALESCE(SUM(m.pages), 0) AS pages,
+      COALESCE(SUM(m.cost_kobo), 0) AS cost_kobo
+     FROM sms_messages m JOIN advertisements a ON a.id = m.advertisement_id
+    WHERE a.owner_id = ? AND m.created_at >= ?`,
     [ownerId, since.toISOString()],
   );
 
   const perAd = await all<{ advertisement_id: string; sent: number }>(
-    `SELECT d.advertisement_id, COUNT(*) AS sent
-       FROM advertisement_distributions d JOIN advertisements a ON a.id = d.advertisement_id
-      WHERE a.owner_id = ? AND d.sent_at >= ? AND d.status IN ('sent', 'delivered', 'read')
-      GROUP BY d.advertisement_id`,
+    `SELECT m.advertisement_id, COUNT(*) AS sent
+       FROM sms_messages m JOIN advertisements a ON a.id = m.advertisement_id
+      WHERE a.owner_id = ? AND m.created_at >= ? AND m.status IN ('submitted','accepted','delivered')
+      GROUP BY m.advertisement_id`,
     [ownerId, since.toISOString()],
   );
   const sentByAd = new Map(perAd.map((row) => [row.advertisement_id, Number(row.sent) || 0]));
@@ -56,7 +65,7 @@ export async function getOwnerAnalytics(ownerId: string, days: number): Promise<
     [ownerId, since.toISOString()],
   );
 
-  const totals: Record<SubmissionStatus | 'sent' | 'delivered' | 'read' | 'statusViews', number> = {
+  const totals: Record<SubmissionStatus, number> = {
     draft: 0,
     awaiting_payment: 0,
     pending: 0,
@@ -64,18 +73,9 @@ export async function getOwnerAnalytics(ownerId: string, days: number): Promise<
     published: 0,
     failed: 0,
     cancelled: 0,
-    sent: 0,
-    delivered: 0,
-    read: 0,
-    statusViews: 0,
   };
   const daily = new Map<string, { submitted: number; published: number }>();
   const top = new Map<string, { id: string; title: string; sent: number; submitted: number }>();
-
-  totals.sent = Number(deliveryTotals?.sent) || 0;
-  totals.delivered = Number(deliveryTotals?.delivered) || 0;
-  totals.read = Number(deliveryTotals?.read) || 0;
-  totals.statusViews = Number(deliveryTotals?.status_views) || 0;
 
   for (const row of rows) {
     totals[row.status] = (totals[row.status] || 0) + 1;
@@ -104,6 +104,9 @@ export async function getOwnerAnalytics(ownerId: string, days: number): Promise<
     };
   });
 
+  const totalSent = Number(deliveryTotals?.sent) || 0;
+  const totalDelivered = Number(deliveryTotals?.delivered) || 0;
+
   return {
     days,
     totalSubmitted: rows.length,
@@ -111,10 +114,12 @@ export async function getOwnerAnalytics(ownerId: string, days: number): Promise<
     processing: totals.processing,
     published: totals.published,
     failed: totals.failed,
-    totalSent: totals.sent,
-    totalDelivered: totals.delivered,
-    totalRead: totals.read,
-    totalStatusViews: totals.statusViews,
+    totalSent,
+    totalDelivered,
+    totalFailed: Number(deliveryTotals?.failed) || 0,
+    totalPages: Number(deliveryTotals?.pages) || 0,
+    totalCostKobo: Number(deliveryTotals?.cost_kobo) || 0,
+    deliveryRate: totalSent > 0 ? Math.round((totalDelivered / totalSent) * 1000) / 10 : 0,
     activity,
     topAds: [...top.values()].sort((a, b) => b.sent - a.sent).slice(0, 5),
   };

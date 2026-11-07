@@ -19,11 +19,11 @@ function destinationUrl(websiteUrl: string, contactPhone: string) {
       const parsed = new URL(candidate);
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
     } catch {
-      // Fall through to the WhatsApp contact link.
+      // Fall through to the advertiser's phone link.
     }
   }
   const phone = String(contactPhone || '').replace(/\D/g, '');
-  return phone ? `https://wa.me/${phone}` : '';
+  return phone ? `tel:+${phone.replace(/^0/, '234')}` : '';
 }
 
 function notFound() {

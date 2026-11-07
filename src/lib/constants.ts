@@ -1,6 +1,5 @@
-// Advertising categories offered when creating an advertisement and used by
-// the WhatsApp discovery flow. Kept explicit so discovery filters and the
-// website form cannot drift apart.
+// Advertising categories offered when creating an SMS advertisement. Kept
+// explicit so reporting filters and the website form cannot drift apart.
 export const DISCOVERY_CATEGORIES = [
   'Phones & Electronics',
   'Cars & Vehicles',
@@ -33,7 +32,7 @@ export const AUDIENCES = [
   'Small business',
 ] as const;
 
-export const CALLS_TO_ACTION = ['Chat on WhatsApp', 'Order now', 'Book now', 'Get tickets'] as const;
+export const CALLS_TO_ACTION = ['Call now', 'Order now', 'Book now', 'Get tickets'] as const;
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;

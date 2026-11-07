@@ -4,7 +4,8 @@ import { ApiError } from '@/lib/api';
 import { all, batch, isoNow, newId, one, run, transaction } from '@/lib/db/client';
 import type { Ad, AdInput, AdStatus, CampaignStatus, PaymentStatus, SubmissionSummary } from '@/lib/types';
 import { publicMediaUrl } from '@/lib/storage/r2';
-import { parseSummary } from '@/lib/db/submissions';
+import { estimateCampaign, parseSummary } from '@/lib/db/submissions';
+import { getSmsSettings } from '@/lib/db/sms-settings';
 import { abandonOrder, getOrderByAd, orderInsertStatement } from '@/lib/db/payments';
 import { recordCampaignEvent } from '@/lib/db/campaigns';
 import { getPackage } from '@/lib/packages';
@@ -37,8 +38,10 @@ export type AdRow = {
   distribution_summary?: string | null;
   sent_count?: number | null;
   delivered_count?: number | null;
-  read_count?: number | null;
-  status_views?: number | null;
+  failed_count?: number | null;
+  pending_count?: number | null;
+  pages_count?: number | null;
+  cost_kobo?: number | null;
   reached_count?: number | null;
   order_id?: string | null;
   package_code?: string | null;
@@ -69,17 +72,20 @@ const AD_SELECT = `
     s.completed_at AS completed_at,
     s.last_error AS submission_error,
     s.distribution_summary AS distribution_summary,
-    (SELECT COUNT(*) FROM advertisement_distributions d
-      WHERE d.advertisement_id = a.id AND d.status IN ('sent', 'delivered', 'read')) AS sent_count,
-    (SELECT COUNT(*) FROM advertisement_distributions d
-      WHERE d.advertisement_id = a.id AND d.status IN ('delivered', 'read')) AS delivered_count,
-    (SELECT COUNT(*) FROM advertisement_distributions d
-      WHERE d.advertisement_id = a.id AND d.read_at IS NOT NULL) AS read_count,
-    (SELECT COUNT(*) FROM advertisement_distributions d
-      WHERE d.advertisement_id = a.id AND d.viewed_at IS NOT NULL) AS status_views,
-    (SELECT COUNT(DISTINCT d.destination_address) FROM advertisement_distributions d
-      WHERE d.advertisement_id = a.id AND d.destination_type = 'recipient'
-        AND d.status IN ('sent', 'delivered', 'read')) AS reached_count,
+    (SELECT COUNT(*) FROM sms_messages d
+      WHERE d.advertisement_id = a.id AND d.status IN ('submitted', 'accepted', 'delivered')) AS sent_count,
+    (SELECT COUNT(*) FROM sms_messages d
+      WHERE d.advertisement_id = a.id AND d.status = 'delivered') AS delivered_count,
+    (SELECT COUNT(*) FROM sms_messages d
+      WHERE d.advertisement_id = a.id AND d.status IN ('failed', 'rejected')) AS failed_count,
+    (SELECT COUNT(*) FROM sms_messages d
+      WHERE d.advertisement_id = a.id AND d.status IN ('queued', 'submitting')) AS pending_count,
+    (SELECT COALESCE(SUM(d.pages), 0) FROM sms_messages d
+      WHERE d.advertisement_id = a.id) AS pages_count,
+    (SELECT COALESCE(SUM(d.cost_kobo), 0) FROM sms_messages d
+      WHERE d.advertisement_id = a.id) AS cost_kobo,
+    (SELECT COUNT(DISTINCT d.phone) FROM sms_messages d
+      WHERE d.advertisement_id = a.id AND d.status IN ('submitted', 'accepted', 'delivered')) AS reached_count,
     o.id AS order_id,
     o.package_code AS package_code,
     o.package_name AS package_name,
@@ -90,10 +96,10 @@ const AD_SELECT = `
     o.starts_at AS starts_at,
     o.ends_at AS ends_at,
     o.campaign_status AS campaign_status,
-    (SELECT COUNT(*) FROM advertisement_distributions d
-      WHERE d.advertisement_id = a.id AND d.destination_type = 'recipient'
-        AND d.status IN ('sent', 'delivered', 'read')
-        AND d.sent_at >= strftime('%Y-%m-%dT00:00:00.000Z', 'now')) AS sent_today,
+    (SELECT COUNT(*) FROM sms_messages d
+      WHERE d.advertisement_id = a.id
+        AND d.status IN ('submitted', 'accepted', 'delivered')
+        AND d.submitted_at >= strftime('%Y-%m-%dT00:00:00.000Z', 'now')) AS sent_today,
     (SELECT COUNT(*) FROM advertisement_clicks c
       WHERE c.advertisement_id = a.id) AS click_count,
     o.status AS order_status,
@@ -154,17 +160,21 @@ export function serializeAd(row: AdRow): Ad {
   // report endpoint supplies display names and avatars without a JID.
   const distribution: SubmissionSummary = {
     total: Number(recorded.total) || 0,
-    sent: Number(recorded.sent) || 0,
-    delivered: Number(recorded.delivered) || 0,
-    read: Number(recorded.read) || 0,
-    statusViews: Number(recorded.statusViews) || 0,
-    reached: Number(recorded.reached) || 0,
-    failed: Number(recorded.failed) || 0,
+    sent: Number(row.sent_count) || Number(recorded.sent) || 0,
+    delivered: Number(row.delivered_count) || Number(recorded.delivered) || 0,
+    failed: Number(row.failed_count) || Number(recorded.failed) || 0,
+    pending: Number(row.pending_count) || Number(recorded.pending) || 0,
+    pages: Number(row.pages_count) || Number(recorded.pages) || 0,
+    costKobo: Number(row.cost_kobo) || Number(recorded.costKobo) || 0,
     skipped: Number(recorded.skipped) || 0,
     target: Number(recorded.target) || 0,
     uniqueReached: Number(recorded.uniqueReached) || Number(row.reached_count) || 0,
     shortfall: Number(recorded.shortfall) || 0,
   };
+  distribution.deliveryRate =
+    Number(distribution.sent) > 0
+      ? Math.round(((Number(distribution.delivered) || 0) / Number(distribution.sent)) * 1000) / 10
+      : 0;
   const targetReach = Number(row.target_reach) || Number(distribution.target) || 0;
   const uniqueReached = Number(row.reached_count) || Number(distribution.uniqueReached) || 0;
   const durationDays = Number(row.duration_days) || getPackage(row.package_code)?.durationDays || 0;
@@ -208,8 +218,11 @@ export function serializeAd(row: AdRow): Ad {
     otherSocialUrl: row.other_social_url || '',
     sentCount: Number(row.sent_count) || 0,
     deliveredCount: Number(row.delivered_count) || 0,
-    readCount: Number(row.read_count) || 0,
-    statusViews: Number(row.status_views) || 0,
+    failedCount: Number(row.failed_count) || 0,
+    pendingCount: Number(row.pending_count) || 0,
+    pages: Number(row.pages_count) || 0,
+    costKobo: Number(row.cost_kobo) || 0,
+    deliveryRate: distribution.deliveryRate || 0,
     reachedCount: uniqueReached,
     sentToday: Number(row.sent_today) || 0,
     clicks: Number(row.click_count) || 0,
@@ -239,7 +252,7 @@ export async function listAds(ownerId: string) {
   return result.map(serializeAd);
 }
 
-/** Advertisements the WhatsApp service has published, for the public gallery. */
+/** Advertisements the SMS worker has published, for the public gallery. */
 export async function listPublicAds() {
   const result = await all<AdRow>(
     `${AD_SELECT} WHERE a.status = 'active' AND a.archived_at IS NULL AND a.paused_at IS NULL
@@ -266,7 +279,7 @@ function assertMediaKey(ownerId: string, key: string) {
 
 export async function createAdvertisement(ownerId: string, input: AdInput): Promise<Ad> {
   const draft = input.draft === true;
-  if (!draft && !input.media) throw new ApiError(422, 'Upload an advertisement image before submitting.');
+  // SMS is text-only: creative media is optional and never required to submit.
   if (input.media) assertMediaKey(ownerId, input.media.key);
 
   const selectedPackage = getPackage(input.packageCode);
@@ -315,15 +328,49 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
   }
 
   await batch(statements);
+  if (!draft && selectedPackage) {
+    await snapshotAdvertisementPricing(id).catch(() => undefined);
+  }
   return getAd(ownerId, id);
+}
+
+/** Keeps the pre-payment SMS page/cost estimate on the order current. */
+async function snapshotAdvertisementPricing(advertisementId: string) {
+  const ad = await one<{ title: string; description: string; website_url: string; contact_phone: string }>(
+    'SELECT title, description, website_url, contact_phone FROM advertisements WHERE id = ?',
+    [advertisementId],
+  );
+  const order = await getOrderByAd(advertisementId);
+  if (!ad || !order) return;
+  const settings = await getSmsSettings();
+  const estimate = estimateCampaign({
+    title: ad.title,
+    message: ad.description,
+    websiteUrl: ad.website_url,
+    contactPhone: ad.contact_phone,
+    senderId: settings.senderId,
+    recipients: Number(order.target_reach) || 0,
+    priceKobo: Number(order.amount_kobo) || 0,
+    costPerPageKobo: settings.costPerPageKobo,
+  });
+  await run(
+    `UPDATE advertisement_orders
+        SET price_per_page_kobo = ?, estimated_pages = ?, estimated_cost_kobo = ?, updated_at = ?
+      WHERE id = ? AND status != 'successful'`,
+    [settings.costPerPageKobo, estimate.pages, estimate.estimatedCostKobo, nowIso(), order.id],
+  );
+}
+
+function nowIso() {
+  return new Date().toISOString();
 }
 
 export async function updateAdvertisement(ownerId: string, id: string, input: AdInput): Promise<Ad> {
   const existing = await getAdRow(ownerId, id);
   if (!existing) throw new ApiError(404, 'Advertisement not found.');
-  // Active and paused advertisements remain editable. The WhatsApp service
-  // reads the advertisement row for every batch, so the corrected website,
-  // phone number and copy are used by all subsequent deliveries.
+  // Active and paused advertisements remain editable. The SMS worker reads
+  // the advertisement row for every batch, so corrected copy, links and the
+  // contact number are used by all subsequent deliveries.
   if (existing.archived_at || existing.status === 'archived') {
     throw new ApiError(409, 'Archived advertisements can no longer be edited.');
   }
@@ -407,7 +454,6 @@ export async function transitionAd(
     if (ad.submission_status !== 'draft' && ad.submission_status !== null) {
       throw new ApiError(409, 'Only advertisements that have not been submitted yet can be submitted.');
     }
-    if (!ad.media_key) throw new ApiError(422, 'Upload an advertisement image before submitting.');
     const order = await getOrderByAd(id);
     if (!order || order.status !== 'successful') {
       throw new ApiError(409, 'Complete payment before submitting this advertisement.');
@@ -425,6 +471,7 @@ export async function transitionAd(
         args: [newId(), id, ownerId, now, now, now, now],
       });
     });
+    await snapshotAdvertisementPricing(id).catch(() => undefined);
   } else if (action === 'pause') {
     if (ad.archived_at || ad.status === 'archived') {
       throw new ApiError(409, 'Archived advertisements cannot be paused.');

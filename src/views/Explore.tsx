@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Search, MessageCircle } from 'lucide-react';
+import { Search, Phone } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Card, CardBody, Input, Modal, ModalBody, ModalContent, ModalFooter } from '@heroui/react';
 import { PageHeader, StatusChip, Thumb } from '@/components/ui';
@@ -29,7 +29,7 @@ export default function Explore() {
   const contact = (ad: Ad) => {
     if (ad.contactPhone) {
       const number = contactNumber(ad).replace(/[^\d]/g, '');
-      window.open(`https://wa.me/${number}?text=${encodeURIComponent(`Hi, I saw your Quick Ads advertisement for ${ad.title}.`)}`, '_blank', 'noopener,noreferrer');
+      window.location.href = `tel:+${number.replace(/^0/, '234')}`;
       return;
     }
     if (ad.websiteUrl) {
@@ -41,7 +41,7 @@ export default function Explore() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow="Explore" title="Trending on WhatsApp" subtitle="Live advertisements from businesses using Quick Ads."
+      <PageHeader eyebrow="Explore" title="Trending on Quick Ads" subtitle="Live SMS campaigns from businesses using Quick Ads."
         image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/cuw6rDVcs4uGwVbLyxnCmg/img_RN2fN5xiWmKLQHsR.jpg" alt="Character with magnifying glass" />} />
       <div className="flex flex-col gap-3 md:flex-row md:items-center">
         <Input value={query} onValueChange={setQuery} placeholder="Search ads" variant="bordered" startContent={<Search className="h-4 w-4 text-default-400" />} className="md:max-w-xs" isClearable onClear={() => setQuery('')} />
@@ -59,7 +59,7 @@ export default function Explore() {
                 <p className="line-clamp-3 text-xs text-default-500">{ad.message || 'No message provided.'}</p>
                 <div className="mt-auto flex items-end justify-between gap-2 border-t border-default-100 pt-2 text-xs text-default-500">
                   {contactNumber(ad) && (
-                    <p className="mt-0.5 flex items-center gap-1 truncate"><MessageCircle className="h-3 w-3 shrink-0" />{contactNumber(ad)}</p>
+                    <p className="mt-0.5 flex items-center gap-1 truncate"><Phone className="h-3 w-3 shrink-0" />{contactNumber(ad)}</p>
                   )}
                   <span className="shrink-0">{compact(ad.reachedCount)} reached</span>
                 </div>
@@ -75,11 +75,11 @@ export default function Explore() {
             <h3 className="text-xl font-semibold tracking-tight">{open.title}</h3>
             <p className="text-sm text-default-600">{open.message}</p>
             {contactNumber(open) && (
-              <p className="flex items-center gap-1 text-sm text-default-500"><MessageCircle className="h-4 w-4" />{contactNumber(open)}</p>
+              <p className="flex items-center gap-1 text-sm text-default-500"><Phone className="h-4 w-4" />{contactNumber(open)}</p>
             )}
             {open.websiteUrl && <a href={open.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">{open.websiteUrl}</a>}
           </ModalBody>
-          <ModalFooter><Button fullWidth color="success" className="font-medium text-white" startContent={<MessageCircle className="h-4 w-4" />} onPress={() => contact(open)}>Chat on WhatsApp</Button></ModalFooter>
+          <ModalFooter><Button fullWidth color="success" className="font-medium text-white" startContent={<Phone className="h-4 w-4" />} onPress={() => contact(open)}>Call advertiser</Button></ModalFooter>
         </>}</ModalContent>
       </Modal>
     </div>

@@ -17,6 +17,8 @@ import {
   verifyTransaction,
 } from '@/lib/payments/paystack';
 import { campaignEnd, recordCampaignEvent } from '@/lib/db/campaigns';
+import { estimateCampaign } from '@/lib/db/submissions';
+import { getSmsSettings } from '@/lib/db/sms-settings';
 
 export type PaymentStatus = 'pending' | 'successful' | 'failed' | 'abandoned';
 
@@ -66,6 +68,9 @@ type PayableAdRow = {
   status: string;
   archived_at: string | null;
   email: string;
+  description: string;
+  website_url: string;
+  contact_phone: string;
   media_count: number;
   submission_count: number;
 };
@@ -148,9 +153,40 @@ function assertPayable(ad: PayableAdRow | null) {
   if (ad.archived_at || ad.status === 'archived') {
     throw new ApiError(409, 'This advertisement has been cancelled.');
   }
-  if (Number(ad.media_count) === 0) {
-    throw new ApiError(422, 'Upload an advertisement image before paying.');
-  }
+}
+
+/**
+ * Records how many SMS pages the copy will consume. The catalogue price is
+ * never changed; this snapshot powers the margin report and the budget guard
+ * that stops a campaign before provider cost exceeds the amount paid.
+ */
+async function snapshotSmsPricing(advertisementId: string, orderId: string) {
+  const ad = await one<{ title: string; description: string; website_url: string; contact_phone: string }>(
+    'SELECT title, description, website_url, contact_phone FROM advertisements WHERE id = ?',
+    [advertisementId],
+  );
+  if (!ad) return;
+  const settings = await getSmsSettings();
+  const order = await one<{ target_reach: number; amount_kobo: number }>(
+    'SELECT target_reach, amount_kobo FROM advertisement_orders WHERE id = ?',
+    [orderId],
+  );
+  const estimate = estimateCampaign({
+    title: ad.title,
+    message: ad.description,
+    websiteUrl: ad.website_url,
+    contactPhone: ad.contact_phone,
+    senderId: settings.senderId,
+    recipients: Number(order?.target_reach) || 0,
+    priceKobo: Number(order?.amount_kobo) || 0,
+    costPerPageKobo: settings.costPerPageKobo,
+  });
+  await run(
+    `UPDATE advertisement_orders
+        SET price_per_page_kobo = ?, estimated_pages = ?, estimated_cost_kobo = ?, updated_at = ?
+      WHERE id = ?`,
+    [settings.costPerPageKobo, estimate.pages, estimate.estimatedCostKobo, isoNow(), orderId],
+  );
 }
 
 /**
@@ -166,6 +202,7 @@ export async function startPayment(input: {
 }) {
   const ad = await one<PayableAdRow>(
     `SELECT a.id, a.owner_id, a.title, a.status, a.archived_at, u.email,
+      a.description, a.website_url, a.contact_phone,
       (SELECT COUNT(*) FROM advertisement_media m WHERE m.advertisement_id = a.id) AS media_count,
       (SELECT COUNT(*) FROM advertisement_submissions s WHERE s.advertisement_id = a.id) AS submission_count
      FROM advertisements a JOIN users u ON u.id = a.owner_id
@@ -225,6 +262,7 @@ export async function startPayment(input: {
 
   const order = await getOrderByAd(input.advertisementId);
   if (!order) throw new ApiError(500, 'Could not create the campaign order.');
+  await snapshotSmsPricing(input.advertisementId, order.id).catch(() => undefined);
   if (order.status === 'successful') {
     throw new ApiError(409, 'This campaign is already paid for.');
   }
@@ -482,7 +520,7 @@ export async function verifyPayment(reference: string, ownerId?: string) {
       title: duplicate ? 'A second payment was received' : 'Payment confirmed',
       body: duplicate
         ? `Paystack confirmed a second payment for "${order.package_name}". Your campaign is already paid for; no duplicate campaign was created. Quick Ads will review the extra payment.`
-        : `Your ${order.package_name} payment was verified. The advertisement is now queued for WhatsApp distribution.`,
+        : `Your ${order.package_name} payment was verified. The advertisement is now queued for SMS distribution.`,
       kind: 'billing',
     }).catch(() => undefined);
   }

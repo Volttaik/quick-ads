@@ -11,12 +11,12 @@ export default function WalletPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow="Campaign spending" title="Payments & distribution" subtitle="Each campaign is paid once. Paystack payments are verified on the server before distribution begins."
+      <PageHeader eyebrow="Campaign spending" title="Payments & distribution" subtitle="Each campaign is paid once. Paystack payments are verified on the server before SMS distribution begins."
         image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/tehFF7T9YUDRwabVLHjzLK/img_gRUi6yXPAD61SmWJ.jpg" alt="Character holding coins" />} />
       <div className="grid gap-4 md:grid-cols-3">
         <Card shadow="none" className="bg-zinc-900 text-white md:col-span-2"><CardBody className="gap-1 p-6">
           <p className="text-sm text-zinc-400">Advertisements submitted</p><p className="text-4xl font-semibold tracking-tight">{stats?.totalAds ?? ads.length}</p>
-          <p className="mt-3 text-sm text-zinc-400">{stats?.totalSent ?? 0} destination deliveries reported by the WhatsApp service.</p>
+          <p className="mt-3 text-sm text-zinc-400">{stats?.totalSent ?? 0} SMS messages submitted and reported by the SMS provider.</p>
         </CardBody></Card>
         <Panel><div className="flex items-center gap-2 text-default-500"><Megaphone className="h-4 w-4" /><p className="text-sm">Published</p></div><p className="mt-2 text-2xl font-semibold tracking-tight">{stats?.publishedAds ?? 0}</p>
           <div className="mt-4 flex flex-col gap-2 text-sm">
@@ -41,7 +41,7 @@ export default function WalletPage() {
           </div>
         )}
       </Panel>
-      <p className="text-xs text-default-500">Quick Ads uses Paystack. There are no subscriptions, recurring charges or automatic renewals — a package purchase covers one advertising campaign.</p>
+      <p className="text-xs text-default-500">SMS is billed by page: a long advertisement may use more than one page per recipient. Quick Ads uses Paystack. There are no subscriptions, recurring charges or automatic renewals — a package purchase covers one advertising campaign.</p>
     </div>
   );
 }

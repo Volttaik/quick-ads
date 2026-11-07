@@ -12,7 +12,7 @@ const schema = z.object({
   name: z.string().min(2, 'Enter your name'),
   business: z.string().min(2, 'Enter your business name'),
   email: z.string().email('Enter a valid email'),
-  whatsapp: z.string().min(10, 'Enter your WhatsApp number'),
+  whatsapp: z.string().min(10, 'Enter your phone number'),
   password: z.string().min(8, 'At least 8 characters'),
   terms: z.literal(true, { errorMap: () => ({ message: 'Please accept the terms' }) }),
 });
@@ -69,14 +69,14 @@ export default function Register() {
   );
 
   return (
-    <AuthShell title="Join 12,000+ sellers" quote="Put your products in front of buyers on WhatsApp — in minutes."
+    <AuthShell title="Join 12,000+ sellers" quote="Put your products in front of buyers across Nigeria by SMS — in minutes."
       image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/oXQwQUNGULqF94AafQKkPy/img_c2YZu8icNwQdvwYJ.jpg" alt="Character signing up on a laptop" />}>
       <h1 className="text-2xl font-semibold tracking-tight">Create your account</h1>
       <p className="mt-1 text-sm text-default-500">Free to join. Pay only when your ads run.</p>
       <form onSubmit={submit} className="mt-8 flex flex-col gap-4">
         <div className="grid grid-cols-2 gap-3">{field('name', 'Full name', 'Ada Okafor')}{field('business', 'Business', 'Ada’s Kitchen')}</div>
         {field('email', 'Email', 'you@example.com')}
-        {field('whatsapp', 'WhatsApp number', '+234 800 000 0000')}
+        {field('whatsapp', 'Phone number', '+234 800 000 0000')}
         {field('password', 'Password', 'At least 8 characters', 'password')}
         <div>
           <Checkbox size="sm" isSelected={form.terms} onValueChange={(value) => update('terms', value)} isInvalid={!!errors.terms}>I agree to the terms and ad policy</Checkbox>

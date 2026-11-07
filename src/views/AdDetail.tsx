@@ -112,7 +112,7 @@ export default function AdDetail() {
   const legacyCampaign = !ad.package && ad.paymentStatus === null && !isDraft && !awaitingPayment;
   const unpaid = ad.paymentStatus !== 'successful' && !legacyCampaign;
   // Active and paused advertisements keep the same editing workflow; the
-  // WhatsApp service picks the corrected details up on the next batch.
+  // SMS worker picks the corrected details up on the next batch.
   const canEdit = ad.submissionStatus !== 'cancelled';
   const canPause =
     ['pending', 'processing', 'published'].includes(ad.submissionStatus) && !ad.paused;

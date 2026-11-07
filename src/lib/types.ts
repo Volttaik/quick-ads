@@ -11,29 +11,38 @@ export type PaymentStatus = 'pending' | 'successful' | 'failed' | 'abandoned';
 
 export type SubmissionStatus = AdStatus;
 
-export type SubmissionDestination = {
-  address: string;
-  type: 'recipient' | 'group' | 'status';
-  status: 'sent' | 'delivered' | 'read' | 'failed' | 'skipped';
-  messageId?: string;
-  error?: string;
-};
+/** SMS delivery lifecycle, in provider order. */
+export type SmsMessageStatus =
+  | 'queued'
+  | 'submitting'
+  | 'submitted'
+  | 'accepted'
+  | 'delivered'
+  | 'failed'
+  | 'rejected'
+  | 'skipped'
+  | 'duplicate';
 
 export type SubmissionSummary = {
   total?: number;
+  /** Submitted to the provider (includes accepted and delivered). */
   sent?: number;
   delivered?: number;
-  read?: number;
-  statusViews?: number;
-  reached?: number;
   failed?: number;
+  pending?: number;
   skipped?: number;
   /** Package distribution target for this campaign, when one applies. */
   target?: number;
-  /** Unique recipients actually reached by the service. */
+  /** Unique recipients actually reached by the provider. */
   uniqueReached?: number;
   /** Target minus genuine unique reach; recorded, never invented. */
   shortfall?: number;
+  /** SMS pages billed for this campaign. */
+  pages?: number;
+  /** Actual provider cost in kobo. */
+  costKobo?: number;
+  /** Delivered / submitted, as a percentage. */
+  deliveryRate?: number;
 };
 
 export type CampaignStatus =
@@ -62,11 +71,12 @@ export type AdCampaign = {
 
 export type CampaignRecipient = {
   name: string;
-  avatarUrl: string;
-  status: 'sent' | 'delivered' | 'read' | 'failed' | 'skipped';
+  /** Masked international number; raw numbers never leave the server. */
+  maskedPhone: string;
+  status: SmsMessageStatus;
   sentAt: string | null;
   deliveredAt: string | null;
-  readAt: string | null;
+  pages: number;
   clicked: boolean;
 };
 
@@ -75,7 +85,7 @@ export type CampaignDay = {
   label: string;
   sent: number;
   delivered: number;
-  read: number;
+  failed: number;
   clicks: number;
 };
 
@@ -93,15 +103,19 @@ export type CampaignReport = {
   sentYesterday: number;
   totalSent: number;
   delivered: number;
-  read: number;
+  failed: number;
+  pending: number;
+  /** Total SMS pages consumed by the campaign. */
+  pages: number;
+  /** Actual provider cost in kobo. */
+  costKobo: number;
+  /** Delivered / submitted, as a percentage. */
+  deliveryRate: number;
   clicks: number;
-  /** null means WhatsApp does not expose the metric; it is not zero. */
-  statusViews: number | null;
-  /** Approved audience not yet reached and currently inside frequency limits. */
+  /** Eligible audience not yet reached and currently inside frequency limits. */
   eligibleRemaining: number;
-  /** Next scheduled queue time, when the bot has a future batch. */
+  /** Next scheduled queue time, when the worker has a future batch. */
   nextBatchAt: string | null;
-  channels: { recipients: number; groups: number; status: number };
   daily: CampaignDay[];
   timeline: CampaignTimelineEvent[];
   recipients: {
@@ -125,6 +139,8 @@ export type Profile = {
   location: string;
   whatsapp: string;
   avatar: string;
+  /** True only for the platform owner address configured in ADMIN_EMAILS. */
+  isAdmin?: boolean;
 };
 
 export type Ad = {
@@ -134,7 +150,7 @@ export type Ad = {
   category: string;
   /** Readable status derived from the submission lifecycle. */
   status: AdStatus;
-  /** Distribution state owned by the WhatsApp service, not the advertiser. */
+  /** Distribution state owned by the SMS worker, not the advertiser. */
   submissionStatus: SubmissionStatus | 'draft';
   /** True while the advertiser has paused distribution. */
   paused: boolean;
@@ -154,11 +170,17 @@ export type Ad = {
   instagramUrl: string;
   facebookUrl: string;
   otherSocialUrl: string;
-  /** Distribution performance reported by the WhatsApp service. */
+  /** Distribution performance reported by the SMS provider. */
   sentCount: number;
   deliveredCount: number;
-  readCount: number;
-  statusViews: number;
+  failedCount: number;
+  pendingCount: number;
+  /** SMS pages consumed. */
+  pages: number;
+  /** Actual provider cost in kobo. */
+  costKobo: number;
+  /** Delivered / submitted, as a percentage. */
+  deliveryRate: number;
   reachedCount: number;
   /** Individual sends recorded today (UTC). */
   sentToday: number;
@@ -230,9 +252,12 @@ export type DashboardStats = {
   awaitingPaymentAds: number;
   totalSent: number;
   totalDelivered: number;
-  totalRead: number;
-  totalStatusViews: number;
-  totalReached: number;
+  totalFailed: number;
+  totalPending: number;
+  totalRecipients: number;
+  totalPages: number;
+  totalCostKobo: number;
+  deliveryRate: number;
   activity: { day: string; submitted: number; published: number }[];
   recentSubmissions: Ad[];
 };

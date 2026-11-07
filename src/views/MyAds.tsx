@@ -154,7 +154,7 @@ export default function MyAds() {
           <span className="grid h-12 w-12 place-items-center rounded-full bg-orange-50 text-primary"><Megaphone className="h-5 w-5" /></span>
           <div>
             <h2 className="text-lg font-semibold tracking-tight">No advertisements yet</h2>
-            <p className="mt-1 text-sm text-default-500">Create an advertisement, choose a package and pay once. Quick Ads then distributes it through its WhatsApp service.</p>
+            <p className="mt-1 text-sm text-default-500">Create an SMS advertisement, choose a package and pay once. Quick Ads then delivers it to consented recipients through BulkSMS Nigeria.</p>
           </div>
           <Button as={Link} href="/app/create" color="primary" size="sm" className="font-medium" startContent={<Plus className="h-4 w-4" />}>New advertisement</Button>
         </div>

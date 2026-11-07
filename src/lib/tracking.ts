@@ -5,7 +5,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 function trackingSecret() {
   return (
     process.env.QUICK_ADS_TRACKING_SECRET?.trim() ||
-    process.env.WHATSAPP_SERVICE_SECRET?.trim() ||
+    process.env.SMS_SERVICE_SECRET?.trim() ||
     'quick-ads-local-tracking'
   );
 }

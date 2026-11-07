@@ -32,14 +32,25 @@ export async function getDashboardStats(ownerId: string): Promise<DashboardStats
         WHERE a.owner_id = ? AND a.status != 'archived' AND o.status != 'successful'`,
       [ownerId],
     ),
-    one<{ sent: number; delivered: number; read: number; status_views: number }>(
+    one<{
+      sent: number;
+      delivered: number;
+      failed: number;
+      pending: number;
+      recipients: number;
+      pages: number;
+      cost_kobo: number;
+    }>(
       `SELECT
-        COALESCE(SUM(CASE WHEN d.status IN ('sent', 'delivered', 'read') THEN 1 ELSE 0 END), 0) AS sent,
-        COALESCE(SUM(CASE WHEN d.status IN ('delivered', 'read') THEN 1 ELSE 0 END), 0) AS delivered,
-        COALESCE(SUM(CASE WHEN d.read_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS read,
-        COALESCE(SUM(CASE WHEN d.viewed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS status_views
-       FROM advertisement_distributions d
-       JOIN advertisements a ON a.id = d.advertisement_id
+        COALESCE(SUM(CASE WHEN m.status IN ('submitted','accepted','delivered') THEN 1 ELSE 0 END), 0) AS sent,
+        COALESCE(SUM(CASE WHEN m.status = 'delivered' THEN 1 ELSE 0 END), 0) AS delivered,
+        COALESCE(SUM(CASE WHEN m.status IN ('failed','rejected') THEN 1 ELSE 0 END), 0) AS failed,
+        COALESCE(SUM(CASE WHEN m.status IN ('queued','submitting') THEN 1 ELSE 0 END), 0) AS pending,
+        COUNT(DISTINCT CASE WHEN m.status IN ('submitted','accepted','delivered') THEN m.phone END) AS recipients,
+        COALESCE(SUM(m.pages), 0) AS pages,
+        COALESCE(SUM(m.cost_kobo), 0) AS cost_kobo
+       FROM sms_messages m
+       JOIN advertisements a ON a.id = m.advertisement_id
       WHERE a.owner_id = ?`,
       [ownerId],
     ),
@@ -56,10 +67,11 @@ export async function getDashboardStats(ownerId: string): Promise<DashboardStats
 
   const totalSent = Number(deliveryTotals?.sent) || 0;
   const totalDelivered = Number(deliveryTotals?.delivered) || 0;
-  const totalRead = Number(deliveryTotals?.read) || 0;
-  // Only genuinely observed Status views are counted; a Status send is not a view.
-  const totalStatusViews = Number(deliveryTotals?.status_views) || 0;
-  const totalReached = ads.reduce((sum, ad) => sum + (Number(ad.reachedCount) || 0), 0);
+  const totalFailed = Number(deliveryTotals?.failed) || 0;
+  const totalPending = Number(deliveryTotals?.pending) || 0;
+  const totalRecipients = Number(deliveryTotals?.recipients) || 0;
+  const totalPages = Number(deliveryTotals?.pages) || 0;
+  const totalCostKobo = Number(deliveryTotals?.cost_kobo) || 0;
 
   const since = new Date();
   since.setUTCHours(0, 0, 0, 0);
@@ -87,9 +99,12 @@ export async function getDashboardStats(ownerId: string): Promise<DashboardStats
     awaitingPaymentAds: Number(awaitingPayment?.awaiting) || 0,
     totalSent,
     totalDelivered,
-    totalRead,
-    totalStatusViews,
-    totalReached,
+    totalFailed,
+    totalPending,
+    totalRecipients,
+    totalPages,
+    totalCostKobo,
+    deliveryRate: totalSent > 0 ? Math.round((totalDelivered / totalSent) * 1000) / 10 : 0,
     activity,
     recentSubmissions: ads.filter((ad) => ad.submissionStatus !== 'draft').slice(0, 5),
   };

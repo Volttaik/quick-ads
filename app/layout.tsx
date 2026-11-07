@@ -5,7 +5,7 @@ import '@/index.css';
 
 export const metadata: Metadata = {
   title: 'Quick Ads — Get your products seen',
-  description: 'Submit advertisements to Quick Ads for distribution through its centrally operated WhatsApp advertising service.',
+  description: 'Create SMS advertising campaigns and reach consented recipients across Nigeria through Quick Ads.',
   icons: {
     icon: '/logo.png',
     apple: '/logo.png',

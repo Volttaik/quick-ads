@@ -24,7 +24,6 @@ export async function POST(request: NextRequest) {
     const user = await getSessionUser();
     if (!user) throw new ApiError(401, 'Sign in to create an advertisement.');
     const input = await parseBody(request, adInputSchema);
-    if (!input.draft && !input.media) throw new ApiError(422, 'Upload an advertisement image before submitting.');
     if (!input.contactPhone) throw new ApiError(422, 'Enter the phone number interested customers should use.');
 
     const ad = await createAdvertisement(user.id, input);

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { AlertTriangle, Clock, Plus, Megaphone, CheckCircle2, CreditCard } from 'lucide-react';
+import { AlertTriangle, Clock, Plus, Megaphone, CheckCircle2, CreditCard, Send, Users, MessageSquare, Gauge } from 'lucide-react';
 import { Avatar, Button } from '@heroui/react';
 import ViewsChart from '@/components/ViewsChart';
 import QuickAdsBanner from '@/components/QuickAdsBanner';
@@ -20,7 +20,7 @@ export default function Dashboard() {
   return (
     <div className="relative isolate flex flex-col gap-6 [&>*:not(img)]:relative">
       <img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/a1GfDqttvuFU85wMdLJEV9/img_0Oxc3VvHJbZfUyel.jpg" alt="Character looking through binoculars" className="character pointer-events-none absolute -top-4 right-0 -z-0 hidden h-[340px] w-auto opacity-95 md:block lg:h-[400px]" />
-      <PageHeader eyebrow="Overview" title={`Welcome back, ${profile.name.split(' ')[0]}`} subtitle={loading ? 'Loading your submissions…' : `${stats?.totalAds ?? 0} advertisements submitted · ${stats?.publishedAds ?? published.length} published by Quick Ads.`}
+      <PageHeader eyebrow="Overview" title={`Welcome back, ${profile.name.split(' ')[0]}`} subtitle={loading ? 'Loading your campaigns…' : `${stats?.totalAds ?? 0} SMS campaigns created · ${stats?.totalDelivered ?? 0} messages delivered.`}
         actions={<Button as={Link} href="/app/create" color="primary" size="sm" startContent={<Plus className="h-4 w-4" />} className="font-medium">New advertisement</Button>} />
 
       <FadeIn delay={0.05}>
@@ -31,6 +31,23 @@ export default function Dashboard() {
           <StatCard icon={<CheckCircle2 />} label="Published" value={String(stats?.publishedAds ?? 0)} />
           <StatCard icon={<AlertTriangle />} label="Needs attention" value={String(stats?.failedAds ?? 0)} />
         </div>
+      </FadeIn>
+
+      <FadeIn delay={0.07}>
+        <Panel title="SMS delivery" action={<span className="text-xs text-default-500">Live provider and delivery reports</span>}>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-6">
+            <StatCard icon={<Send />} label="SMS sent" value={String(stats?.totalSent ?? 0)} />
+            <StatCard icon={<CheckCircle2 />} label="Delivered" value={String(stats?.totalDelivered ?? 0)} />
+            <StatCard icon={<AlertTriangle />} label="Failed" value={String(stats?.totalFailed ?? 0)} />
+            <StatCard icon={<Clock />} label="Pending" value={String(stats?.totalPending ?? 0)} />
+            <StatCard icon={<Users />} label="Recipients" value={String(stats?.totalRecipients ?? 0)} />
+            <StatCard icon={<Gauge />} label="Delivery rate" value={`${stats?.deliveryRate ?? 0}%`} />
+          </div>
+          <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-default-100 pt-4 text-sm text-default-500">
+            <span className="flex items-center gap-1.5"><MessageSquare className="h-4 w-4" />{stats?.totalPages ?? 0} SMS pages consumed</span>
+            <span>{((stats?.totalCostKobo ?? 0) / 100).toLocaleString('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 })} provider cost</span>
+          </div>
+        </Panel>
       </FadeIn>
 
       <FadeIn delay={0.1}>

@@ -7,6 +7,14 @@
  */
 export const CURRENCY = 'NGN';
 
+/**
+ * BulkSMS Nigeria list price used for margin reporting, in kobo per SMS page.
+ * The real cost of each campaign is read from the provider response; this is
+ * only the estimate shown before a campaign is paid for. Override with
+ * SMS_COST_PER_PAGE_KOBO when the account's negotiated rate differs.
+ */
+export const SMS_COST_PER_PAGE_KOBO = 649;
+
 export type PackageCode = 'small' | 'medium' | 'mega';
 
 export type AdvertisingPackage = {
@@ -36,7 +44,7 @@ export const PACKAGES: readonly AdvertisingPackage[] = [
     price: 5000,
     targetReach: 500,
     durationDays: 14,
-    summary: 'For businesses that want wider exposure on WhatsApp.',
+    summary: 'For businesses that want wider SMS exposure across Nigeria.',
   },
   {
     code: 'mega',
@@ -70,4 +78,9 @@ export function packageSnapshot(item: AdvertisingPackage) {
 
 export function formatNaira(value: number) {
   return '₦' + Math.round(value || 0).toLocaleString('en-NG');
+}
+
+export function costPerPageKobo() {
+  const configured = Number(process.env.SMS_COST_PER_PAGE_KOBO);
+  return Number.isFinite(configured) && configured > 0 ? Math.round(configured) : SMS_COST_PER_PAGE_KOBO;
 }
