@@ -1,11 +1,11 @@
 import { ReactNode } from 'react';
 import Link from 'next/link';
 import { Card, CardBody, CardHeader, Chip } from '@heroui/react';
-import { Star, Play, Eye, MousePointerClick } from 'lucide-react';
+import { Star, Play, Send } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { cn } from '@/lib/utils';
-import type { Ad, AdStatus, SubmissionStatus } from '@/lib/types';
-import { compact, naira } from '@/lib/store';
+import type { Ad, AdStatus, SubmissionDestination, SubmissionSummary } from '@/lib/types';
+import { compact } from '@/lib/store';
 
 export function PageHeader({ eyebrow, title, subtitle, image, actions }: { eyebrow?: string; title: string; subtitle?: string; image?: ReactNode; actions?: ReactNode }) {
   return (
@@ -33,11 +33,11 @@ export function StatCard({ icon, label, value, delta }: { icon: ReactNode; label
   );
 }
 
-const statusColor: Record<AdStatus | SubmissionStatus, 'success' | 'warning' | 'primary' | 'default' | 'danger'> = {
-  active: 'success', paused: 'warning', pending: 'primary', draft: 'default', ended: 'danger', archived: 'default',
-  processing: 'warning', published: 'success', failed: 'danger', cancelled: 'default',
+const statusColor: Record<AdStatus, 'success' | 'warning' | 'primary' | 'default' | 'danger'> = {
+  draft: 'default', pending: 'primary', processing: 'warning',
+  published: 'success', failed: 'danger', cancelled: 'default',
 };
-export function StatusChip({ status }: { status: AdStatus | SubmissionStatus }) {
+export function StatusChip({ status }: { status: AdStatus }) {
   return <Chip size="sm" variant="flat" color={statusColor[status]} className="capitalize">{status}</Chip>;
 }
 
@@ -64,17 +64,42 @@ export function AdCard({ ad }: { ad: Ad }) {
       <Card as={Link} href={`/app/ads/${ad.id}`} shadow="none" className="block border border-default-200 transition-shadow hover:shadow-medium">
         <Thumb ad={ad} className="aspect-[4/3]" />
         <CardBody className="gap-1 p-4">
-          <div className="flex items-center justify-between"><span className="text-xs text-default-500">{ad.category}</span><StatusChip status={ad.submissionStatus} /></div>
+          <div className="flex items-center justify-between"><span className="text-xs text-default-500">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : 'Not submitted'}</span><StatusChip status={ad.submissionStatus} /></div>
           <p className="truncate font-medium">{ad.title}</p>
-          <p className="text-sm font-semibold">{naira(ad.price)}</p>
+          <p className="line-clamp-2 text-sm text-default-500">{ad.message}</p>
           <div className="mt-2 flex gap-4 text-xs text-default-500">
-            <span className="flex items-center gap-1"><Eye className="h-3.5 w-3.5" />{compact(ad.views)}</span>
-            <span className="flex items-center gap-1"><MousePointerClick className="h-3.5 w-3.5" />{compact(ad.clicks)}</span>
-            {ad.rating > 0 && <span className="ml-auto flex items-center gap-1"><Star className="h-3.5 w-3.5 fill-warning text-warning" />{ad.rating.toFixed(1)}</span>}
+            <span className="flex items-center gap-1"><Send className="h-3.5 w-3.5" />{compact(ad.sentCount)} sent</span>
+            {ad.reachedCount > 0 && <span className="ml-auto">{compact(ad.reachedCount)} reached</span>}
           </div>
         </CardBody>
       </Card>
     </motion.div>
+  );
+}
+
+export function DistributionStats({ summary }: { summary: SubmissionSummary }) {
+  const destinations: SubmissionDestination[] = summary.destinations || [];
+  if (destinations.length === 0) {
+    return <p className="mt-3 py-8 text-center text-sm text-default-500">No distribution records yet.</p>;
+  }
+  return (
+    <div className="mt-3 flex flex-col divide-y divide-default-100">
+      {destinations.map((destination, index) => (
+        <div key={`${destination.address}-${index}`} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+          <span className="capitalize text-default-500">{destination.type}</span>
+          <span className="truncate font-medium">{destination.address}</span>
+          <Chip
+            size="sm"
+            variant="flat"
+            color={destination.status === 'failed' ? 'danger' : destination.status === 'skipped' ? 'default' : 'success'}
+            className="ml-auto capitalize"
+          >
+            {destination.status}
+          </Chip>
+          {destination.error && <p className="w-full text-xs text-danger-500">{destination.error}</p>}
+        </div>
+      ))}
+    </div>
   );
 }
 

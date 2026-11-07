@@ -7,10 +7,10 @@ import { UploadCloud, MessageCircle, Send } from 'lucide-react';
 import { Button, Card, CardBody, Input, Textarea } from '@heroui/react';
 import { PageHeader, Panel } from '@/components/ui';
 import { useStore } from '@/lib/store';
-import type { Ad, AdInput } from '@/lib/types';
+import type { AdInput } from '@/lib/types';
 import { normalizePhone } from '@/lib/validation/ads';
 
-const optionalUrl = /^(https?:\/\/)?/[\w-]+\.[a-zA-Z]{2,}/;
+const optionalUrl = /^(https?:\/\/)?[\w-]+(\.[\w-]+)*\.[a-zA-Z]{2,}/;
 
 function validateUrl(value: string) {
   const trimmed = value.trim();
@@ -38,7 +38,7 @@ export default function CreateAd() {
   const params = useParams<{ id?: string }>();
   const id = params?.id;
   const router = useRouter();
-  const { ads, profile } = useStore();
+  const { ads, profile, addAd, updateAd } = useStore();
   const existing = id ? ads.find((ad) => ad.id === id) : undefined;
 
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -48,7 +48,6 @@ export default function CreateAd() {
   const [busy, setBusy] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
-  const [mediaType, setMediaType] = useState<'image'>('image');
 
   useEffect(() => {
     if (!id) return;
@@ -63,7 +62,6 @@ export default function CreateAd() {
         otherSocialUrl: existing.otherSocialUrl,
       });
       setPreview(existing.mediaUrl || '');
-      setMediaType(existing.mediaType === 'video' ? 'video' : 'image');
       setInitialized(true);
     }
   }, [existing, id, initialized]);
@@ -89,7 +87,6 @@ export default function CreateAd() {
   const pickMedia = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
     if (!selected) return;
-    setMediaType('image');
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(selected.type)) {
       setServerError('Use a JPEG, PNG or WebP image.');
       return;
@@ -161,25 +158,23 @@ export default function CreateAd() {
       setErrors(fields);
       return;
     }
+    if (!saveAsDraft && !file && !existing?.mediaUrl) {
+      setServerError('Upload an advertisement image before submitting.');
+      return;
+    }
     setBusy(true);
     setServerError('');
     try {
       const media = await uploadMedia();
       const payload: AdInput = {
         ...form,
-        media,
+        ...(media ? { media } : {}),
+        ...(saveAsDraft ? { draft: true } : {}),
       };
-      if (saveAsDraft) {
-        const ad = await uploadDraft(payload);
-        toast.success('Draft saved');
-        router.push(`/app/ads/${ad.id}`);
-        router.refresh();
-      } else {
-        const ad = await submitAd(payload);
-        toast.success('Advertisement submitted');
-        router.push(`/app/ads/${ad.id}`);
-        router.refresh();
-      }
+      const ad = existing ? await updateAd(existing.id, payload) : await addAd(payload);
+      toast.success(saveAsDraft ? 'Draft saved' : existing ? 'Advertisement updated' : 'Advertisement submitted');
+      router.push(`/app/ads/${ad.id}`);
+      router.refresh();
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : 'Could not save the advertisement.';
       setServerError(message);
@@ -187,32 +182,6 @@ export default function CreateAd() {
     } finally {
       setBusy(false);
     }
-  };
-
-  const uploadDraft = async (input: AdInput): Promise<Ad> => {
-    const response = await fetch('/api/ads', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-    const data = (await response.json()) as { ad?: Ad; error?: string; fields?: Record<string, string> };
-    if (!response.ok) {
-      throw new Error(data.fields ? Object.values(data.fields)[0] || data.error || 'Request failed.' : data.error || 'Request failed.');
-    }
-    return data.ad!;
-  };
-
-  const submitAd = async (input: AdInput): Promise<Ad> => {
-    const response = await fetch('/api/ads', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-    const data = (await response.json()) as { ad?: Ad; error?: string; fields?: Record<string, string> };
-    if (!response.ok) {
-      throw new Error(data.fields ? Object.values(data.fields)[0] || data.error || 'Request failed.' : data.error || 'Request failed.');
-    }
-    return data.ad!;
   };
 
   if (id && !initialized) {

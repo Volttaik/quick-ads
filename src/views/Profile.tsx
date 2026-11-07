@@ -109,7 +109,7 @@ export default function Profile() {
           </label>
           <div className="flex-1"><h1 className="text-2xl font-semibold tracking-tight">{profile.name}</h1><p className="text-sm text-default-500">{profile.business}</p>
             <div className="mt-2 flex flex-wrap gap-4 text-xs text-default-500"><span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{profile.location || 'No location'}</span><span className="flex items-center gap-1"><Phone className="h-3.5 w-3.5" />{profile.whatsapp || 'No number'}</span><span className="flex items-center gap-1"><Mail className="h-3.5 w-3.5" />{profile.email}</span></div></div>
-          <div className="flex gap-8">{[ads.length, ads.filter((ad) => ad.status === 'active').length, reviews.length].map((value, index) => <div key={index}><p className="text-xl font-semibold">{value}</p><p className="text-xs text-default-500">{['Ads', 'Live', 'Reviews'][index]}</p></div>)}</div>
+          <div className="flex gap-8">{[ads.length, ads.filter((ad) => ad.status === 'published').length, reviews.length].map((value, index) => <div key={index}><p className="text-xl font-semibold">{value}</p><p className="text-xs text-default-500">{['Ads', 'Live', 'Reviews'][index]}</p></div>)}</div>
         </CardBody>
       </Card>
       <Panel title="Profile details">

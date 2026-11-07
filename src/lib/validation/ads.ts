@@ -38,10 +38,9 @@ export const adInputSchema = z.object({
   instagramUrl: optionalUrl,
   facebookUrl: optionalUrl,
   otherSocialUrl: optionalUrl,
-  media: image,
+  media: image.optional(),
+  draft: z.boolean().optional(),
 });
 
-export const adUpdateSchema = adInputSchema.extend({
-  media: image.optional(),
-});
+export const adUpdateSchema = adInputSchema;
 

@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { ApiError } from '@/lib/api';
-import { all, isoNow, newId, one, run } from '@/lib/db/client';
+import { all, batch, isoNow, newId, one, run } from '@/lib/db/client';
 import { createNotification } from '@/lib/db/notifications';
 import { signedDownloadUrl } from '@/lib/storage/r2';
 import type { SubmissionStatus, SubmissionSummary } from '@/lib/types';
@@ -222,11 +222,55 @@ function sanitizeSummary(summary: DistributionSummary | undefined): Distribution
     sent: Number(summary?.sent) || destinations.filter((item) => item.status === 'sent').length,
     delivered: Number(summary?.delivered) || destinations.filter((item) => item.status === 'delivered').length,
     read: Number(summary?.read) || destinations.filter((item) => item.status === 'read').length,
-    statusViews: Number(summary?.statusViews) || destinations.filter((item) => item.status === 'read' || item.status === 'statusViews').length,
+    statusViews:
+      Number(summary?.statusViews) ||
+      destinations.filter((item) => item.type === 'status' && item.status !== 'failed' && item.status !== 'skipped').length,
     failed: Number(summary?.failed) || destinations.filter((item) => item.status === 'failed').length,
     skipped: Number(summary?.skipped) || destinations.filter((item) => item.status === 'skipped').length,
     destinations,
   };
+}
+
+/**
+ * Per-destination delivery records power the customer-facing performance
+ * numbers. Rows are rewritten from the reported summary so a retried result
+ * cannot duplicate them.
+ */
+async function persistDistributionRecords(input: {
+  submissionId: string;
+  advertisementId: string;
+  summary: DistributionSummary;
+  now: string;
+}) {
+  const destinations = input.summary.destinations || [];
+  const delivered = (status: string) => status === 'delivered' || status === 'read';
+  await batch([
+    { sql: 'DELETE FROM advertisement_distributions WHERE submission_id = ?', args: [input.submissionId] },
+    ...destinations.map((destination) => ({
+      sql: `INSERT INTO advertisement_distributions
+        (id, submission_id, advertisement_id, destination_type, destination_address, status,
+         message_id, error, sent_at, delivered_at, read_at, viewed_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        newId(),
+        input.submissionId,
+        input.advertisementId,
+        destination.type,
+        destination.address || '',
+        destination.status,
+        destination.messageId || null,
+        (destination.error || '').slice(0, 500),
+        destination.status === 'failed' || destination.status === 'skipped' ? null : input.now,
+        delivered(destination.status) ? input.now : null,
+        destination.status === 'read' ? input.now : null,
+        destination.type === 'status' && destination.status !== 'failed' && destination.status !== 'skipped'
+          ? input.now
+          : null,
+        input.now,
+        input.now,
+      ],
+    })),
+  ]);
 }
 
 export async function recordSubmissionResult(input: {
@@ -274,6 +318,13 @@ export async function recordSubmissionResult(input: {
       WHERE id = ? AND status = 'processing'`,
     [published ? 'published' : 'failed', now, JSON.stringify(summary), error, now, input.id],
   );
+
+  await persistDistributionRecords({
+    submissionId: input.id,
+    advertisementId: row.advertisement_id,
+    summary,
+    now,
+  }).catch(() => undefined);
 
   if (published) {
     await run(

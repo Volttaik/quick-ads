@@ -34,6 +34,14 @@ export default function Analytics() {
     return () => { active = false; };
   }, [range]);
 
+  const outcomes = data
+    ? [
+        { name: 'Published', value: data.published },
+        { name: 'In queue', value: data.pending + data.processing },
+        { name: 'Failed', value: data.failed },
+      ].filter((item) => item.value > 0)
+    : [];
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader eyebrow="Analytics" title="Submission results" subtitle="What you submitted and what Quick Ads distributed, from real submission records."
@@ -51,11 +59,11 @@ export default function Analytics() {
             <Panel title="Submission activity" className="lg:col-span-2">
               {data?.activity.some((point) => point.submitted > 0) ? <ViewsChart data={data.activity.map((point) => ({ day: point.day, views: point.submitted, clicks: point.published }))} height={300} /> : <div className="grid h-[300px] place-items-center text-sm text-default-500">No submissions in this period.</div>}
             </Panel>
-            <Panel title="Published by category">
-              {data?.byCategory.length ? <>
-                <ResponsiveContainer width="100%" height={200}><PieChart><Pie data={data.byCategory} dataKey="value" innerRadius={58} outerRadius={85} paddingAngle={2} stroke="none">{data.byCategory.map((_, index) => <Cell key={index} fill={`hsl(var(--chart-${(index % 5) + 1}))`} />)}</Pie><Tooltip /></PieChart></ResponsiveContainer>
-                <div className="mt-4 flex flex-col gap-2 text-sm">{data.byCategory.map((category, index) => <div key={category.name} className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: `hsl(var(--chart-${(index % 5) + 1}))` }} /><span className="text-default-600">{category.name}</span><span className="ml-auto font-medium">{compact(category.value)}</span></div>)}</div>
-              </> : <div className="grid h-[200px] place-items-center text-sm text-default-500">Nothing published yet.</div>}
+            <Panel title="Submission outcomes">
+              {outcomes.length ? <>
+                <ResponsiveContainer width="100%" height={200}><PieChart><Pie data={outcomes} dataKey="value" innerRadius={58} outerRadius={85} paddingAngle={2} stroke="none">{outcomes.map((outcome, index) => <Cell key={outcome.name} fill={`hsl(var(--chart-${(index % 5) + 1}))`} />)}</Pie><Tooltip /></PieChart></ResponsiveContainer>
+                <div className="mt-4 flex flex-col gap-2 text-sm">{outcomes.map((outcome, index) => <div key={outcome.name} className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: `hsl(var(--chart-${(index % 5) + 1}))` }} /><span className="text-default-600">{outcome.name}</span><span className="ml-auto font-medium">{compact(outcome.value)}</span></div>)}</div>
+              </> : <div className="grid h-[200px] place-items-center text-sm text-default-500">Nothing submitted yet.</div>}
             </Panel>
           </div>
           <Panel title="Top submissions by reach">

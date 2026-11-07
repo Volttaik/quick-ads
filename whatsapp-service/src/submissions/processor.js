@@ -205,17 +205,17 @@ export class SubmissionProcessor {
   }
 
   async deliver(submission, destination, media) {
+    // The website payload uses `message` for the advertisement body; the
+    // sender renders it as the caption description.
     const ad = {
       title: submission.title,
-      description: submission.description,
-      category: submission.category,
-      price: submission.price,
-      cta: submission.cta,
-      advertiserName: submission.advertiserName,
+      description: submission.message,
       contactPhone: submission.contactPhone,
-      whatsappNumber: submission.whatsappNumber,
+      whatsappNumber: submission.contactPhone,
       websiteUrl: submission.websiteUrl,
-      groupInviteUrl: submission.groupInviteUrl,
+      instagramUrl: submission.instagramUrl,
+      facebookUrl: submission.facebookUrl,
+      otherSocialUrl: submission.otherSocialUrl,
       mediaType: submission.media?.type || null,
       mimeType: submission.media?.mimeType || null,
       includeContactCard: config.distribution.includeContactCard,

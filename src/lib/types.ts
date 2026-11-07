@@ -16,6 +16,7 @@ export type SubmissionSummary = {
   delivered?: number;
   read?: number;
   statusViews?: number;
+  reached?: number;
   failed?: number;
   skipped?: number;
   destinations?: SubmissionDestination[];
@@ -74,6 +75,8 @@ export type AdInput = {
   facebookUrl?: string;
   otherSocialUrl?: string;
   media?: { key: string; type: 'image'; mimeType: string; size: number };
+  /** Saves the advertisement without queueing it for distribution. */
+  draft?: boolean;
 };
 
 export type Review = {
@@ -93,7 +96,7 @@ export type AppNotification = {
   body: string;
   time: string;
   read: boolean;
-  kind: 'views' | 'review' | 'system' | 'campaign';
+  kind: 'views' | 'review' | 'system' | 'campaign' | 'billing';
 };
 
 export type DashboardStats = {
@@ -115,5 +118,7 @@ export type DashboardStats = {
 export type UserPreferences = {
   viewMilestones: boolean;
   newReviews: boolean;
+  lowBalance: boolean;
   weeklySummary: boolean;
+  autoPause: boolean;
 };

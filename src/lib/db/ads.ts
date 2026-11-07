@@ -2,7 +2,7 @@ import 'server-only';
 
 import { ApiError } from '@/lib/api';
 import { all, batch, isoNow, newId, one, transaction } from '@/lib/db/client';
-import type { Ad, AdInput, SubmissionSummary } from '@/lib/types';
+import type { Ad, AdInput, AdStatus, SubmissionSummary } from '@/lib/types';
 import { publicMediaUrl } from '@/lib/storage/r2';
 import { parseSummary, submissionInsertStatement } from '@/lib/db/submissions';
 
@@ -88,6 +88,9 @@ function normalizeAdStatus(value: unknown): AdStatus {
 }
 
 export function serializeAd(row: AdRow): Ad {
+  // The advertisements.status column keeps its legacy vocabulary
+  // (draft/pending/active/archived); the submission is the source of truth for
+  // distribution state, and the browser only ever sees the simplified status.
   const submissionStatus = row.submission_status
     ? normalizeAdStatus(row.submission_status)
     : row.status === 'archived'
@@ -132,6 +135,15 @@ export async function listAds(ownerId: string) {
   return result.map(serializeAd);
 }
 
+/** Advertisements the WhatsApp service has published, for the public gallery. */
+export async function listPublicAds() {
+  const result = await all<AdRow>(
+    `${AD_SELECT} WHERE a.status = 'active' AND a.archived_at IS NULL
+     ORDER BY COALESCE(a.published_at, a.created_at) DESC LIMIT 60`,
+  );
+  return result.map(serializeAd);
+}
+
 export async function getAdRow(ownerId: string, id: string) {
   return one<AdRow>(`${AD_SELECT} WHERE a.id = ? AND a.owner_id = ?`, [id, ownerId]);
 }
@@ -149,23 +161,25 @@ function assertMediaKey(ownerId: string, key: string) {
 }
 
 export async function createAdvertisement(ownerId: string, input: AdInput): Promise<Ad> {
-  if (!input.media) throw new ApiError(422, 'Upload an advertisement image before submitting.');
-  assertMediaKey(ownerId, input.media.key);
+  const draft = input.draft === true;
+  if (!draft && !input.media) throw new ApiError(422, 'Upload an advertisement image before submitting.');
+  if (input.media) assertMediaKey(ownerId, input.media.key);
 
   const id = newId();
   const now = isoNow();
 
-  await batch([
+  const statements: { sql: string; args: Array<string | number> }[] = [
     {
       sql: `INSERT INTO advertisements
-        (id, owner_id, title, description, status, contact_phone, website_url,
+        (id, owner_id, title, description, category, status, contact_phone, website_url,
          instagram_url, facebook_url, other_social_url, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         ownerId,
         input.title.trim(),
         input.message.trim(),
+        draft ? 'draft' : 'pending',
         input.contactPhone,
         (input.websiteUrl || '').trim(),
         (input.instagramUrl || '').trim(),
@@ -175,15 +189,19 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
         now,
       ],
     },
-    {
+  ];
+  if (input.media) {
+    statements.push({
       sql: `INSERT INTO advertisement_media
         (id, advertisement_id, kind, object_key, mime_type, size_bytes, sort_order, created_at)
         VALUES (?, ?, 'image', ?, ?, ?, 0, ?)`,
       args: [newId(), id, input.media.key, input.media.mimeType, input.media.size, now],
-    },
-    submissionInsertStatement(id, ownerId, now),
-  ]);
+    });
+  }
+  // A draft stays out of the distribution queue until it is explicitly submitted.
+  if (!draft) statements.push(submissionInsertStatement(id, ownerId, now));
 
+  await batch(statements);
   return getAd(ownerId, id);
 }
 
@@ -199,11 +217,10 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
   if (existing.submission_status === 'failed' || existing.submission_status === 'cancelled') {
     throw new ApiError(409, 'This advertisement can no longer be edited.');
   }
-  if (!existing.media_key && !input.media) throw new ApiError(422, 'Upload an advertisement image before saving.');
   if (input.media) assertMediaKey(ownerId, input.media.key);
 
   const now = isoNow();
-  const statements = [
+  const statements: { sql: string; args: Array<string | number> }[] = [
     {
       sql: `UPDATE advertisements SET
         title = ?, description = ?, contact_phone = ?, website_url = ?,
@@ -262,7 +279,10 @@ export async function transitionAd(ownerId: string, id: string, action: 'submit'
     }
     await transaction(async (tx) => {
       await tx.execute({
-        sql: `UPDATE advertisements SET status = 'cancelled', archived_at = ?, updated_at = ?
+        // advertisements.status keeps its legacy CHECK vocabulary, so an
+        // archived advertisement is stored as 'archived' while its submission
+        // carries the 'cancelled' state shown to the customer.
+        sql: `UPDATE advertisements SET status = 'archived', archived_at = ?, updated_at = ?
           WHERE id = ? AND owner_id = ?`,
         args: [now, now, id, ownerId],
       });

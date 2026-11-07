@@ -39,6 +39,7 @@ export async function getOwnerAnalytics(ownerId: string, days: number): Promise<
   );
 
   const totals: Record<SubmissionStatus | 'sent' | 'delivered' | 'read' | 'statusViews', number> = {
+    draft: 0,
     pending: 0,
     processing: 0,
     published: 0,
