@@ -22,7 +22,6 @@ export default function Profile() {
   const [form, setForm] = useState<ProfileType>(profile);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveBusy, setSaveBusy] = useState(false);
-  const [avatarKey, setAvatarKey] = useState('');
   const [uploading, setUploading] = useState(false);
 
   useEffect(() => setForm(profile), [profile]);
@@ -47,7 +46,6 @@ export default function Profile() {
         whatsapp: form.whatsapp,
         location: form.location,
         bio: form.bio,
-        ...(avatarKey ? { avatarKey } : {}),
       });
       toast.success('Profile saved');
     } catch (error) {
@@ -58,7 +56,8 @@ export default function Profile() {
   };
 
   const uploadAvatar = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input.files?.[0];
     if (!file) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { toast.error('Use a JPEG, PNG or WebP image.'); return; }
     if (file.size > 10 * 1024 * 1024) { toast.error('Profile photos must be smaller than 10 MB.'); return; }
@@ -73,13 +72,29 @@ export default function Profile() {
       if (!presign.ok || !upload.uploadUrl || !upload.key) throw new Error(upload.error || 'Could not prepare the upload.');
       const put = await fetch(upload.uploadUrl, { method: 'PUT', headers: { 'content-type': file.type }, body: file });
       if (!put.ok) throw new Error('Upload failed. Check the R2 bucket CORS rules.');
-      setAvatarKey(upload.key);
-      setForm((current) => ({ ...current, avatar: upload.publicUrl || URL.createObjectURL(file) }));
-      toast.success('Photo uploaded. Save changes to apply it.');
+
+      // Show the uploaded object while the database write completes, but do not
+      // report success yet: the avatar only exists in component state until the
+      // profile PATCH stores its key.
+      setForm((current) => ({ ...current, avatar: upload.publicUrl || current.avatar }));
+      await updateProfile({
+        name: profile.name,
+        business: profile.business,
+        phone: profile.phone,
+        whatsapp: profile.whatsapp,
+        location: profile.location,
+        bio: profile.bio,
+        avatarKey: upload.key,
+      });
+      toast.success('Profile photo saved.');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not upload the photo.');
+      // Revert the temporary preview so a failed database write cannot look
+      // like a persisted avatar.
+      setForm((current) => ({ ...current, avatar: profile.avatar }));
+      toast.error(error instanceof Error ? error.message : 'Could not save the photo.');
     } finally {
       setUploading(false);
+      input.value = '';
     }
   };
 
@@ -89,8 +104,8 @@ export default function Profile() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Card shadow="sm" className="overflow-hidden border border-default-200">
-        <div className="relative h-52 bg-gradient-to-r from-orange-100 via-orange-50 to-white sm:h-60">
+      <Card shadow="sm" className="relative isolate overflow-hidden border border-default-200">
+        <div className="relative z-0 h-52 bg-gradient-to-r from-orange-100 via-orange-50 to-white sm:h-60">
           {/* The character keeps its natural aspect ratio inside a taller
               banner and is anchored to the floor, so the head is never cropped.
               max-width prevents the image from overflowing narrow screens. */}
@@ -100,8 +115,8 @@ export default function Profile() {
             className="character absolute bottom-0 right-3 h-full max-w-[62%] object-contain object-right-bottom sm:right-8 sm:max-w-[55%]"
           />
         </div>
-        <CardBody className="flex flex-col gap-4 px-6 pb-6 md:flex-row md:items-end">
-          <label className="relative -mt-14 w-fit cursor-pointer">
+        <CardBody className="relative z-10 flex flex-col gap-4 px-6 pb-6 md:flex-row md:items-end">
+          <label className="relative z-20 -mt-14 w-fit cursor-pointer">
             <span className="block h-28 w-28 overflow-hidden rounded-large border-4 border-background bg-orange-50">
               {form.avatar ? (
                 <img src={form.avatar} alt={form.name} className="h-full w-full object-cover object-top" />
@@ -123,7 +138,7 @@ export default function Profile() {
         <div className="grid gap-5 md:grid-cols-2">{field('name', 'Full name')}{field('business', 'Business name')}{field('email', 'Email')}{field('whatsapp', 'WhatsApp number')}{field('phone', 'Phone')}{field('location', 'Location')}</div>
         <Textarea className="mt-5" label="Bio" labelPlacement="outside" variant="bordered" value={form.bio} onValueChange={(value) => set('bio', value)} maxLength={500} />
         <p className="mt-1 text-xs text-default-400">Email addresses are tied to your login and cannot be changed here.</p>
-        <div className="mt-6 flex gap-2"><Button color="primary" className="font-medium" isLoading={saveBusy} onPress={() => void save()}>Save changes</Button><Button variant="light" onPress={() => { setForm(profile); setAvatarKey(''); setErrors({}); }}>Reset</Button></div>
+        <div className="mt-6 flex gap-2"><Button color="primary" className="font-medium" isLoading={saveBusy} onPress={() => void save()}>Save changes</Button><Button variant="light" onPress={() => { setForm(profile); setErrors({}); }}>Reset</Button></div>
       </Panel>
     </div>
   );

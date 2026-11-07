@@ -50,7 +50,7 @@ export default function Explore() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {list.map((ad) => (
             <Card key={ad.id} isPressable onPress={() => setOpen(ad)} shadow="sm" className="flex h-full flex-col border border-default-200 text-left transition-shadow hover:shadow-md">
-              <Thumb ad={ad} fit="contain" className="aspect-[4/3] w-full shrink-0" />
+              <Thumb ad={ad} className="aspect-[4/3] w-full shrink-0" />
               <CardBody className="flex flex-1 flex-col gap-2 p-4 text-left">
                 <div className="flex items-center justify-between gap-2">
                   <p className="line-clamp-2 text-sm font-semibold leading-snug">{ad.title}</p>
