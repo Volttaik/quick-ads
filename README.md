@@ -27,11 +27,12 @@ Platform owner
         └── distribution + result reporting to the main application
 ```
 
-- `quick-ads/` — customer website and backend.
-- `quick-ads/whatsapp-service/` — independent bot and owner console. It never
-  writes to Turso directly; all reads and writes use signed internal endpoints.
-- `quick-ads/db/migrations/` — versioned SQL applied automatically on first
-  use and by `npm run db:migrate`.
+- This repository — customer website and backend.
+- [`quick-ads-whatsapp-service`](https://github.com/Volttaik/quick-ads-whatsapp-service)
+  — independent bot and owner console, deployed separately. It never writes to
+  Turso directly; all reads and writes use the signed internal endpoints below.
+- `db/migrations/` — versioned SQL applied automatically on first use and by
+  `npm run db:migrate`.
 
 ### Submission lifecycle
 
@@ -89,10 +90,11 @@ explicitly when deploying:
 npm run db:migrate
 ```
 
-Run the bot separately:
+The bot is a separate repository and runs on its own:
 
 ```bash
-cd quick-ads/whatsapp-service
+git clone https://github.com/Volttaik/quick-ads-whatsapp-service.git
+cd quick-ads-whatsapp-service
 npm install
 cp .env.example .env
 # set QUICK_ADS_API_URL, WHATSAPP_SERVICE_SECRET, OWNER_PASSWORD and destinations
@@ -117,27 +119,17 @@ Main application — see [`.env.example`](./.env.example):
 | `NEXT_PUBLIC_SUPPORT_EMAIL` | Support address on the Help page |
 | `WHATSAPP_SERVICE_SECRET` | Shared HMAC secret for internal routes (24+ chars) |
 
-WhatsApp service — see [`whatsapp-service/.env.example`](./whatsapp-service/.env.example):
-
-| Variable | Purpose |
-| --- | --- |
-| `QUICK_ADS_API_URL` | Website base URL, including `https://` |
-| `WHATSAPP_SERVICE_SECRET` | Same HMAC secret as the website |
-| `OWNER_PASSWORD` | Console password, 12+ characters; console disabled when unset |
-| `PUBLIC_URL` | Optional public service URL for secure cookies |
-| `OWNER_SESSION_SECRET` | Optional separate session signing secret |
-| `WHATSAPP_DATA_DIR` | Persistent volume for the linked-device session |
-| `DISTRIBUTION_RECIPIENTS` | Comma-separated E.164 numbers or WhatsApp JIDs |
-| `DISTRIBUTION_GROUPS` | Comma-separated group JIDs (`...@g.us`) |
-| `PUBLISH_STATUS` | Also publish to WhatsApp Status (default `true`) |
-| `POLL_INTERVAL_MS` | Queue polling interval (default 15000) |
-| `SUBMISSION_MAX_RETRIES`, `MESSAGE_DELAY_MS` | Per-destination retries and rate limit |
+The bot's own variables (`QUICK_ADS_API_URL`, `OWNER_PASSWORD`,
+`WHATSAPP_DATA_DIR`, `DISTRIBUTION_RECIPIENTS`, `DISTRIBUTION_GROUPS`,
+`PUBLISH_STATUS`, polling and retry settings) are documented in the
+[bot repository's README](https://github.com/Volttaik/quick-ads-whatsapp-service).
+`WHATSAPP_SERVICE_SECRET` must be identical on both services.
 
 ## Deployment
 
 ### Vercel (website)
 
-1. Import the repository with the project root `quick-ads`.
+1. Import this repository with the root directory set to the repository root.
 2. Build command `npm run build`.
 3. Set the main-application variables above. `WHATSAPP_SERVICE_SECRET` is
    server-only. `WHATSAPP_SERVICE_URL` is no longer used.
@@ -146,8 +138,9 @@ WhatsApp service — see [`whatsapp-service/.env.example`](./whatsapp-service/.e
 
 ### Railway (WhatsApp service)
 
-1. Create a service from this repository with root `quick-ads/whatsapp-service`.
-   `railway.json` uses Nixpacks, `npm start` and health path `/health`.
+1. Create a service from the `quick-ads-whatsapp-service` repository with the
+   root directory set to the repository root. Its `railway.json` uses Nixpacks,
+   `npm start` and health path `/health`.
 2. Mount a persistent volume at `/data` and set `WHATSAPP_DATA_DIR=/data`.
 3. Set `QUICK_ADS_API_URL`, the same `WHATSAPP_SERVICE_SECRET`,
    `OWNER_PASSWORD`, and the distribution variables above.
@@ -176,11 +169,11 @@ available from the customer website.
 ## Testing
 
 ```bash
-cd quick-ads
 npm run typecheck
 npm run build
-cd whatsapp-service && npm run check
 ```
+
+The bot's checks (`npm run check`) live in its own repository.
 
 Verified locally against an isolated database: submit → claim → publish,
 duplicate-claim prevention, retry backoff, attempt exhaustion, owner requeue,
