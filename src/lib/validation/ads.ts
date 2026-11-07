@@ -33,6 +33,7 @@ const image = z.object({
 export const adInputSchema = z.object({
   title: z.string().trim().min(3, 'Give your advertisement a title').max(140),
   message: z.string().trim().min(10, 'Add at least 10 characters').max(3000),
+  businessName: z.string().trim().max(60).optional().default(''),
   category: z.string().trim().min(1).max(60).optional().default('General Products & Services'),
   contactPhone,
   websiteUrl: optionalUrl,
@@ -42,6 +43,7 @@ export const adInputSchema = z.object({
   media: image.optional(),
   packageCode: z.enum(['small', 'medium', 'mega']).optional(),
   draft: z.boolean().optional(),
+  freeAdStandingId: z.string().uuid().optional(),
 });
 
 export const adUpdateSchema = adInputSchema;

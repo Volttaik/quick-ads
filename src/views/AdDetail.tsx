@@ -82,18 +82,6 @@ export default function AdDetail() {
     }
   };
 
-  const archive = async () => {
-    setBusy(true);
-    try {
-      await adAction(ad.id, 'archive');
-      toast.success('Advertisement archived');
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not archive the advertisement.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const remove = async () => {
     setBusy(true);
     try {
@@ -117,11 +105,9 @@ export default function AdDetail() {
   const canPause =
     ['pending', 'processing', 'published'].includes(ad.submissionStatus) && !ad.paused;
   const canResume = ad.paused && ad.submissionStatus !== 'cancelled';
-  const canArchive =
-    isDraft ||
-    awaitingPayment ||
-    ['pending', 'published', 'failed'].includes(ad.submissionStatus);
-  const canDelete = ad.submissionStatus !== 'processing' && ad.submissionStatus !== 'published' && !ad.package;
+  // Deleting stops future delivery and hides the advertisement. Payment and
+  // delivery records are preserved by the server.
+  const canDelete = ad.submissionStatus !== 'cancelled';
   const failed = Number(ad.distribution.failed) || 0;
   const uniqueReached = Number(ad.distribution.uniqueReached ?? ad.reachedCount) || 0;
 
@@ -150,9 +136,6 @@ export default function AdDetail() {
             {canResume && (
               <Button size="sm" variant="bordered" className="bg-background" isLoading={busy} onPress={() => void togglePause()}>Resume</Button>
             )}
-            {canArchive && !isDraft && (
-              <Button size="sm" variant="light" onPress={() => void archive()}>Archive</Button>
-            )}
           </div>
           <div className="flex flex-col gap-2 text-sm text-default-600">
             <p className="font-medium">Contact phone</p>
@@ -161,7 +144,11 @@ export default function AdDetail() {
           {ad.websiteUrl && <a href={ad.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">{ad.websiteUrl}</a>}
           {ad.instagramUrl && <a href={`https://${ad.instagramUrl}`} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">instagram.com/{ad.instagramUrl.replace(/^https?:\/\//, '')}</a>}
           {ad.facebookUrl && <a href={`https://${ad.facebookUrl}`} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">facebook.com/{ad.facebookUrl.replace(/^https?:\/\//, '')}</a>}
-          {ad.otherSocialUrl && <a href={ad.otherSocialUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">{ad.otherSocialUrl}</a>}
+          {ad.otherSocialUrl && <a href={ad.otherSocialUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">{ad.otherSocialUrl}</a>}            {ad.publicUrl && ad.submissionStatus !== 'draft' && ad.submissionStatus !== 'awaiting_payment' && (
+              <a href={ad.publicUrl} target="_blank" rel="noopener noreferrer" className="w-fit text-sm text-primary underline">
+                Open public advertisement page
+              </a>
+            )}
           <p className="text-xs text-default-400">
             Created {new Date(ad.createdAt).toLocaleDateString()}
             {ad.submittedAt ? ` · submitted ${new Date(ad.submittedAt).toLocaleDateString()}` : ''}
@@ -216,10 +203,11 @@ export default function AdDetail() {
         </p>
       </Panel>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <StatCard icon={<Inbox className="h-4 w-4" />} label="Messages sent" value={compact(ad.sentCount)} />
         <StatCard icon={<CheckCircle2 className="h-4 w-4" />} label="Confirmed deliveries" value={compact(ad.deliveredCount)} />
         <StatCard icon={<Users className="h-4 w-4" />} label="Unique recipients" value={compact(uniqueReached)} />
+        <StatCard icon={<Eye className="h-4 w-4" />} label="Page views" value={compact(ad.views || 0)} />
         <StatCard icon={<AlertTriangle className="h-4 w-4" />} label="Failed" value={compact(failed)} />
       </div>
 
@@ -256,7 +244,7 @@ export default function AdDetail() {
 
       <Modal isOpen={confirm} onOpenChange={setConfirm} size="sm">
         <ModalContent>{(close) => <>
-          <ModalHeader>Delete this advertisement?</ModalHeader><ModalBody><p className="text-sm text-default-500">This removes the advertisement and its submission record. Paid campaigns can only be archived so the payment record is preserved.</p></ModalBody>
+          <ModalHeader>Delete this advertisement?</ModalHeader><ModalBody><p className="text-sm text-default-500">Future delivery stops immediately and the advertisement is removed from your list. Payment history and delivery records are kept for your account.</p></ModalBody>
           <ModalFooter><Button variant="light" onPress={close}>Cancel</Button><Button color="danger" isLoading={busy} onPress={() => void remove()}>Delete</Button></ModalFooter>
         </>}</ModalContent>
       </Modal>

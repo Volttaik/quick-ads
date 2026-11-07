@@ -5,6 +5,7 @@ import { AlertTriangle, Clock, Plus, Megaphone, CheckCircle2, CreditCard, Send, 
 import { Avatar, Button } from '@heroui/react';
 import ViewsChart from '@/components/ViewsChart';
 import QuickAdsBanner from '@/components/QuickAdsBanner';
+import CompensationCard from '@/components/CompensationCard';
 import { AdCard, FadeIn, PageHeader, Panel, StatCard, StatusChip, Stars } from '@/components/ui';
 import { useStore } from '@/lib/store';
 
@@ -20,8 +21,10 @@ export default function Dashboard() {
   return (
     <div className="relative isolate flex flex-col gap-6 [&>*:not(img)]:relative">
       <img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/a1GfDqttvuFU85wMdLJEV9/img_0Oxc3VvHJbZfUyel.jpg" alt="Character looking through binoculars" className="character pointer-events-none absolute -top-4 right-0 -z-0 hidden h-[340px] w-auto opacity-95 md:block lg:h-[400px]" />
-      <PageHeader eyebrow="Overview" title={`Welcome back, ${profile.name.split(' ')[0]}`} subtitle={loading ? 'Loading your campaigns…' : `${stats?.totalAds ?? 0} SMS campaigns created · ${stats?.totalDelivered ?? 0} messages delivered.`}
+      <PageHeader eyebrow="Overview" title={`Welcome back, ${profile.name.split(' ')[0]}`} subtitle={loading ? 'Loading your campaigns…' : `${stats?.totalAds ?? 0} campaigns created · ${stats?.totalDelivered ?? 0} messages delivered.`}
         actions={<Button as={Link} href="/app/create" color="primary" size="sm" startContent={<Plus className="h-4 w-4" />} className="font-medium">New advertisement</Button>} />
+
+      <CompensationCard />
 
       <FadeIn delay={0.05}>
         <div className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-5">
@@ -34,9 +37,9 @@ export default function Dashboard() {
       </FadeIn>
 
       <FadeIn delay={0.07}>
-        <Panel title="SMS delivery" action={<span className="text-xs text-default-500">Live provider and delivery reports</span>}>
+        <Panel title="Delivery performance" action={<span className="text-xs text-default-500">Live delivery reports</span>}>
           <div className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-6">
-            <StatCard icon={<Send />} label="SMS sent" value={String(stats?.totalSent ?? 0)} />
+            <StatCard icon={<Send />} label="Messages sent" value={String(stats?.totalSent ?? 0)} />
             <StatCard icon={<CheckCircle2 />} label="Delivered" value={String(stats?.totalDelivered ?? 0)} />
             <StatCard icon={<AlertTriangle />} label="Failed" value={String(stats?.totalFailed ?? 0)} />
             <StatCard icon={<Clock />} label="Pending" value={String(stats?.totalPending ?? 0)} />
@@ -44,8 +47,8 @@ export default function Dashboard() {
             <StatCard icon={<Gauge />} label="Delivery rate" value={`${stats?.deliveryRate ?? 0}%`} />
           </div>
           <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-default-100 pt-4 text-sm text-default-500">
-            <span className="flex items-center gap-1.5"><MessageSquare className="h-4 w-4" />{stats?.totalPages ?? 0} SMS pages consumed</span>
-            <span>{((stats?.totalCostKobo ?? 0) / 100).toLocaleString('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 })} provider cost</span>
+            <span className="flex items-center gap-1.5"><MessageSquare className="h-4 w-4" />{stats?.totalPages ?? 0} message pages</span>
+            <span>{stats?.totalRecipients ?? 0} unique recipients reached</span>
           </div>
         </Panel>
       </FadeIn>
@@ -87,7 +90,7 @@ export default function Dashboard() {
       </FadeIn>
 
       <FadeIn delay={0.15}>
-        <div className="mb-3 flex items-center justify-between"><h2 className="text-[15px] font-semibold">Published by Quick Ads</h2><Link href="/app/ads" className="text-sm text-primary">Manage submissions</Link></div>
+        <div className="mb-3 flex items-center justify-between"><h2 className="text-[15px] font-semibold">Live advertisements</h2><Link href="/app/ads" className="text-sm text-primary">Manage submissions</Link></div>
         {published.length ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{published.slice(0, 3).map((ad) => <AdCard key={ad.id} ad={ad} />)}</div> : (
           <div className="rounded-large border border-dashed border-default-300 py-10 text-center">
             <p className="text-sm text-default-500">No published advertisements yet.</p>

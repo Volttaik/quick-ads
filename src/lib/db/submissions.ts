@@ -9,6 +9,7 @@ import { getSmsProvider, SmsProviderError } from '@/lib/sms/provider';
 import { classifyDeliveryStatus } from '@/lib/sms/bulksms';
 import { composeAdvertisementSms, prepareSmsText } from '@/lib/sms/segments';
 import { displayPhone } from '@/lib/sms/phone';
+import { advertisementPublicUrl } from '@/lib/public-url';
 import type { SubmissionStatus, SubmissionSummary } from '@/lib/types';
 
 const STALE_SUBMITTING_MINUTES = 10;
@@ -43,6 +44,7 @@ export type CampaignWorkRow = {
   max_attempts: number;
   title: string;
   description: string;
+  business_name: string;
   website_url: string;
   contact_phone: string;
   paused_at: string | null;
@@ -54,6 +56,7 @@ export type CampaignWorkRow = {
   starts_at: string | null;
   daily_delivery_allowance: number;
   estimated_pages: number;
+  free_ad_standing_id: string | null;
 };
 
 export type DistributionSummary = SubmissionSummary & {
@@ -89,10 +92,8 @@ export function parseSummary(raw: string | null | undefined): SubmissionSummary 
 
 function smsBody(row: CampaignWorkRow, senderId: string) {
   return composeAdvertisementSms({
-    title: row.title,
-    message: row.description,
-    websiteUrl: row.website_url,
-    contactPhone: row.contact_phone,
+    businessName: row.business_name,
+    adUrl: advertisementPublicUrl(row.advertisement_id),
     senderId,
   });
 }
@@ -102,22 +103,16 @@ function smsBody(row: CampaignWorkRow, senderId: string) {
  * the provider cost of the pages the copy will actually consume.
  */
 export function estimateCampaign(input: {
-  title: string;
-  message: string;
-  websiteUrl?: string;
-  contactPhone?: string;
-  senderId?: string;
+  businessName?: string;
+  adUrl: string;
   recipients: number;
   priceKobo: number;
   costPerPageKobo: number;
 }) {
   const prepared = prepareSmsText(
     composeAdvertisementSms({
-      title: input.title,
-      message: input.message,
-      websiteUrl: input.websiteUrl,
-      contactPhone: input.contactPhone,
-      senderId: input.senderId,
+      businessName: input.businessName,
+      adUrl: input.adUrl,
     }),
   );
   const recipients = Math.max(0, Math.trunc(input.recipients));
@@ -192,10 +187,10 @@ async function activeCampaigns(now: string, limit: number): Promise<CampaignWork
   return all<CampaignWorkRow>(
     `SELECT s.id AS submission_id, s.advertisement_id, s.owner_id,
             s.status AS submission_status, s.attempts, s.max_attempts,
-            a.title, a.description, a.website_url, a.contact_phone,
+            a.title, a.description, a.business_name, a.website_url, a.contact_phone,
             a.paused_at, a.archived_at,
             o.id AS order_id, o.amount_kobo, o.target_reach, o.ends_at, o.starts_at,
-            o.daily_delivery_allowance, o.estimated_pages
+            o.daily_delivery_allowance, o.estimated_pages, o.free_ad_standing_id
        FROM advertisement_submissions s
        JOIN advertisements a ON a.id = s.advertisement_id
        JOIN advertisement_orders o ON o.advertisement_id = s.advertisement_id
@@ -286,9 +281,13 @@ async function enqueueRecipients(input: {
 
   const allocated = await campaignCost(campaign.advertisement_id);
   const remainingBudget = Math.max(0, Number(campaign.amount_kobo) - allocated);
-  const budgetSlots = input.estimatedCostPerMessageKobo > 0
-    ? Math.floor(remainingBudget / input.estimatedCostPerMessageKobo)
-    : limit;
+  // A complimentary placement has no paid budget to guard. Its package target
+  // and duration are the only limits, exactly like a paid campaign.
+  const budgetSlots = campaign.free_ad_standing_id
+    ? limit
+    : input.estimatedCostPerMessageKobo > 0
+      ? Math.floor(remainingBudget / input.estimatedCostPerMessageKobo)
+      : limit;
   const slots = Math.min(limit, budgetSlots);
   if (slots <= 0) return 0;
 
@@ -408,12 +407,11 @@ async function sendQueuedMessage(input: {
     const now = isoNow();
     await run(
       `UPDATE sms_messages
-          SET status = CASE WHEN ? = 0 THEN 'submitted' ELSE 'submitted' END,
-              provider_message_id = ?, provider_status = 'submitted',
+          SET status = 'submitted', provider_message_id = ?, provider_status = 'submitted',
               pages = ?, cost_kobo = ?, currency = ?, error = '',
               submitted_at = COALESCE(submitted_at, ?), next_attempt_at = NULL, updated_at = ?
         WHERE id = ?`,
-      [result.costKobo, result.messageId, result.pages, result.costKobo, result.currency, now, now, message.id],
+      [result.messageId, result.pages, result.costKobo, result.currency, now, now, message.id],
     );
     return { sent: true };
   } catch (error) {
@@ -434,6 +432,24 @@ async function sendQueuedMessage(input: {
         ['The provider reported an identical message to this number within the last minute, so it was not sent twice.', now, message.id],
       );
       return { sent: false, error: 'duplicate' };
+    }
+
+    // An empty provider wallet is temporary: stop the run and leave the
+    // message queued for a later batch instead of burning its retry budget.
+    if (/insufficient|balance|wallet|credit/i.test(`${code} ${providerError?.message || ''}`)) {
+      await run(
+        `UPDATE sms_messages
+            SET status = 'queued', attempts = MAX(attempts - 1, 0), error = ?,
+                next_attempt_at = ?, updated_at = ?
+          WHERE id = ?`,
+        [
+          'The SMS account balance is too low to send right now; the message stays queued.',
+          new Date(Date.now() + 60 * 60_000).toISOString(),
+          now,
+          message.id,
+        ],
+      );
+      return { sent: false, error: 'insufficient_balance' };
     }
 
     const retry = Boolean(providerError?.retryable) && attempts < input.settings.maxAttempts;
@@ -576,6 +592,33 @@ async function finalizeCampaign(input: {
  * `batchSize` messages per run so a large campaign never runs inside one
  * request. Every step is persisted, so a restart resumes safely.
  */
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Batch size, number of batches and inter-batch delay, all tunable. */
+function dispatchLimits(settings: Awaited<ReturnType<typeof getSmsSettings>>) {
+  const batchSize = Math.min(200, Math.max(1, Math.trunc(settings.batchSize) || 25));
+  const configuredBatches = Number(process.env.SMS_MAX_BATCHES_PER_RUN);
+  const maxBatches =
+    Number.isFinite(configuredBatches) && configuredBatches > 0
+      ? Math.min(20, Math.trunc(configuredBatches))
+      : 4;
+  const configuredDelay = Number(process.env.SMS_BATCH_DELAY_MS);
+  const delayMs =
+    Number.isFinite(configuredDelay) && configuredDelay >= 0
+      ? Math.min(10_000, Math.trunc(configuredDelay))
+      : 300;
+  return { batchSize, maxBatches, delayMs };
+}
+
+/**
+ * Protected worker entry point. Each campaign is processed in small batches
+ * (25 by default) with a short pause between them, and every step is persisted.
+ * A terminated function, a deployment restart or a provider outage can never
+ * lose progress: messages are claimed atomically in the database, the one-row
+ * per recipient constraint prevents duplicates, and retries use backoff.
+ */
 export async function runSmsDispatch(options: { maxMessages?: number; callbackUrl?: string } = {}) {
   const settings = await getSmsSettings();
   const now = isoNow();
@@ -584,22 +627,32 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
   await expireEndedCampaigns(now);
 
   if (!settings.senderId) {
-    return { ok: false as const, reason: 'sender_id_missing', processed: 0, sent: 0, failed: 0 };
+    return { ok: false as const, reason: 'sender_id_missing', processed: 0, sent: 0, failed: 0, batches: 0 };
   }
   if (!process.env.BULKSMS_API_KEY?.trim()) {
-    return { ok: false as const, reason: 'provider_not_configured', processed: 0, sent: 0, failed: 0 };
+    return { ok: false as const, reason: 'provider_not_configured', processed: 0, sent: 0, failed: 0, batches: 0 };
   }
 
-  const budget = Math.max(1, Math.trunc(options.maxMessages || settings.batchSize));
+  // Checking the wallet first avoids claiming messages that cannot be paid for.
+  // A provider outage leaves the campaign untouched for the next run.
+  const balance = await getSmsProvider().balance().catch(() => null);
+  if (balance && balance.total <= 0 && balance.smsWallet <= 0 && balance.universalWallet <= 0) {
+    return { ok: false as const, reason: 'provider_balance_low', processed: 0, sent: 0, failed: 0, batches: 0 };
+  }
+
+  const { batchSize, maxBatches, delayMs } = dispatchLimits(settings);
+  const maxTotal = Math.max(1, Math.trunc(options.maxMessages || batchSize * maxBatches));
+  const capacityStart = await globalCapacity(settings);
   let processed = 0;
   let sent = 0;
   let failed = 0;
+  let batches = 0;
+  let stopReason = '';
   const touched = new Set<string>();
-  const capacityStart = await globalCapacity(settings);
 
   const campaigns = await activeCampaigns(now, 8);
   for (const campaign of campaigns) {
-    if (processed >= budget) break;
+    if (processed >= maxTotal || processed >= capacityStart || stopReason) break;
     touched.add(campaign.submission_id);
 
     const quota = calculateDailyQuota({
@@ -609,10 +662,9 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
       allowance: Number(campaign.daily_delivery_allowance) || undefined,
     });
     const today = await sentToday(campaign.advertisement_id);
-    const dailySlots = quota > 0 ? Math.max(0, quota - today) : 0;
+    let dailySlots = quota > 0 ? Math.max(0, quota - today) : 0;
 
     if (dailySlots <= 0) {
-      // The campaign is still active; schedule the next slice tomorrow.
       await run(
         `UPDATE advertisement_submissions SET status = 'pending', available_at = ?, updated_at = ?
           WHERE id = ? AND status IN ('pending','processing')`,
@@ -623,39 +675,47 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
 
     const prepared = prepareSmsText(smsBody(campaign, settings.senderId));
     const estimatedCost = prepared.segments.pages * settings.costPerPageKobo;
-    const queued = await one<{ total: number }>(
-      `SELECT COUNT(*) AS total FROM sms_messages
-        WHERE submission_id = ? AND status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`,
-      [campaign.submission_id, isoNow()],
-    );
-    const queuedCount = Number(queued?.total) || 0;
-    const capacity = await globalCapacity(settings);
-    if (queuedCount === 0) {
-      await enqueueRecipients({
-        campaign,
-        limit: Math.min(dailySlots, budget - processed, capacity),
-        settings,
-        estimatedCostPerMessageKobo: estimatedCost,
-      });
-    }
 
-    const available = await all<{ id: string }>(
-      `SELECT id FROM sms_messages
-        WHERE submission_id = ? AND status = 'queued'
-          AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-        ORDER BY created_at ASC LIMIT ?`,
-      [campaign.submission_id, isoNow(), Math.min(budget - processed, 25)],
-    );
+    for (let batch = 0; batch < maxBatches; batch++) {
+      if (processed >= maxTotal || processed >= capacityStart || stopReason || dailySlots <= 0) break;
+      const capacity = await globalCapacity(settings);
+      if (capacity <= 0) {
+        stopReason = 'global_rate_limit';
+        break;
+      }
 
-    if (available.length) {
+      const queued = await one<{ total: number }>(
+        `SELECT COUNT(*) AS total FROM sms_messages
+          WHERE submission_id = ? AND status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`,
+        [campaign.submission_id, isoNow()],
+      );
+      if ((Number(queued?.total) || 0) === 0) {
+        await enqueueRecipients({
+          campaign,
+          limit: Math.min(dailySlots, batchSize, capacity, maxTotal - processed),
+          settings,
+          estimatedCostPerMessageKobo: estimatedCost,
+        });
+      }
+
+      const available = await all<{ id: string }>(
+        `SELECT id FROM sms_messages
+          WHERE submission_id = ? AND status = 'queued'
+            AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+          ORDER BY created_at ASC LIMIT ?`,
+        [campaign.submission_id, isoNow(), Math.min(batchSize, maxTotal - processed, capacity)],
+      );
+      if (!available.length) break;
+
       await run(
         `UPDATE advertisement_submissions SET status = 'processing', processing_started_at = COALESCE(processing_started_at, ?),
                 updated_at = ? WHERE id = ?`,
         [now, isoNow(), campaign.submission_id],
       );
+
+      let sentThisBatch = 0;
       for (const row of available) {
-        if (processed >= budget) break;
-        if (capacityStart <= processed) break;
+        if (processed >= maxTotal || processed >= capacityStart) break;
         const claimed = await claimMessage(row.id, settings.maxAttempts);
         if (!claimed) continue;
         processed += 1;
@@ -665,9 +725,23 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
           settings,
           callbackUrl: options.callbackUrl || '',
         });
-        if (outcome.sent) sent += 1;
-        else if (outcome.error !== 'retry' && outcome.error !== 'duplicate') failed += 1;
+        if (outcome.sent) {
+          sent += 1;
+          sentThisBatch += 1;
+        } else if (outcome.error === 'insufficient_balance') {
+          stopReason = 'provider_balance_low';
+          break;
+        } else if (outcome.error !== 'retry' && outcome.error !== 'duplicate') {
+          failed += 1;
+        }
       }
+
+      if (sentThisBatch > 0) {
+        dailySlots -= sentThisBatch;
+        batches += 1;
+      }
+      if (stopReason || sentThisBatch === 0) break;
+      if (batch < maxBatches - 1) await sleep(delayMs);
     }
 
     const summary = await refreshCampaignSummary(campaign.submission_id);
@@ -676,34 +750,48 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
       isoNow(),
       campaign.submission_id,
     ]);
-    await recordCampaignEvent({
-      advertisementId: campaign.advertisement_id,
-      eventType: 'batch_sent',
-      eventKey: `sms_batch:${campaign.submission_id}:${utcDayKey(new Date())}:${summary.sent}`,
-      metadata: {
-        sent: summary.sent,
-        delivered: summary.delivered,
-        failed: summary.failed,
-        pending: summary.pending,
-        pages: summary.pages,
-      },
-      at: isoNow(),
-    }).catch(() => undefined);
+    if (processed < maxTotal && processed < capacityStart) {
+      await recordCampaignEvent({
+        advertisementId: campaign.advertisement_id,
+        eventType: 'batch_sent',
+        eventKey: `sms_batch:${campaign.submission_id}:${utcDayKey(new Date())}:${summary.sent}:${batches}`,
+        metadata: {
+          sent: summary.sent,
+          delivered: summary.delivered,
+          failed: summary.failed,
+          pending: summary.pending,
+          pages: summary.pages,
+        },
+        at: isoNow(),
+      }).catch(() => undefined);
+    }
+
+    if (processed >= maxTotal || processed >= capacityStart || stopReason) {
+      // The run is out of budget or provider capacity. Keep the queue durable
+      // and let the next invocation continue from exactly this point.
+      await run(
+        `UPDATE advertisement_submissions SET status = 'pending', available_at = ?, updated_at = ?
+          WHERE id = ? AND status = 'processing'`,
+        [new Date(Date.now() + 60_000).toISOString(), isoNow(), campaign.submission_id],
+      );
+      continue;
+    }
 
     const totalCost = await campaignCost(campaign.advertisement_id);
     const reached = Number(summary.uniqueReached) || 0;
     const targetMet = Number(campaign.target_reach) > 0 && reached >= Number(campaign.target_reach);
     const expired = Boolean(campaign.ends_at && Date.parse(campaign.ends_at) <= Date.now());
-    const budgetExhausted = totalCost >= Number(campaign.amount_kobo);
+    const budgetExhausted =
+      !campaign.free_ad_standing_id && totalCost >= Number(campaign.amount_kobo);
     const waiting = Number(summary.pending) || 0;
+    const remaining = await one<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM sms_messages WHERE submission_id = ? AND status = 'queued'`,
+      [campaign.submission_id],
+    );
+    const queuedRemaining = Number(remaining?.total) || 0;
 
     if (targetMet) {
-      await finalizeCampaign({
-        campaign,
-        outcome: 'published',
-        reason: 'Package reach target met.',
-        summary,
-      });
+      await finalizeCampaign({ campaign, outcome: 'published', reason: 'Package reach target met.', summary });
     } else if (budgetExhausted) {
       await finalizeCampaign({
         campaign,
@@ -712,48 +800,40 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
         summary,
       });
     } else if (expired) {
-      await finalizeCampaign({
-        campaign,
-        outcome: 'expired',
-        reason: 'The purchased campaign period ended.',
-        summary,
-      });
-    } else if (waiting > 0) {
+      await finalizeCampaign({ campaign, outcome: 'expired', reason: 'The purchased campaign period ended.', summary });
+    } else if (queuedRemaining > 0 || waiting > 0) {
       await run(
-        `UPDATE advertisement_submissions SET status = 'pending', available_at = ?, updated_at = ?
-          WHERE id = ?`,
+        `UPDATE advertisement_submissions SET status = 'pending', available_at = ?, updated_at = ? WHERE id = ?`,
         [new Date(Date.now() + 60_000).toISOString(), isoNow(), campaign.submission_id],
       );
-    } else {
-      const remaining = await one<{ total: number }>(
-        `SELECT COUNT(*) AS total FROM sms_messages
-          WHERE submission_id = ? AND status = 'queued'`,
-        [campaign.submission_id],
+    } else if (dailySlots <= 0) {
+      await run(
+        `UPDATE advertisement_submissions SET status = 'pending', available_at = ?, updated_at = ? WHERE id = ?`,
+        [nextUtcMidnight().toISOString(), isoNow(), campaign.submission_id],
       );
-      if ((Number(remaining?.total) || 0) === 0) {
-        // No queued work and no eligible recipients: finish honestly instead
-        // of pretending the target was reached.
-        await finalizeCampaign({
-          campaign,
-          outcome: reached > 0 ? 'published' : 'failed',
-          reason:
-            reached > 0
-              ? `Distribution finished with ${reached} unique recipient${reached === 1 ? '' : 's'}; no further eligible recipients are available.`
-              : 'No eligible recipients are available for this campaign.',
-          summary,
-        });
-      } else {
-        await run(
-          `UPDATE advertisement_submissions SET status = 'pending', available_at = ?, updated_at = ? WHERE id = ?`,
-          [new Date(Date.now() + 60_000).toISOString(), isoNow(), campaign.submission_id],
-        );
-      }
+    } else {
+      await finalizeCampaign({
+        campaign,
+        outcome: reached > 0 ? 'published' : 'failed',
+        reason:
+          reached > 0
+            ? `Distribution finished with ${reached} unique recipient${reached === 1 ? '' : 's'}; no further eligible recipients are available.`
+            : 'No eligible recipients are available for this campaign.',
+        summary,
+      });
     }
   }
 
-  return { ok: true as const, processed, sent, failed, campaigns: touched.size };
+  return {
+    ok: true as const,
+    processed,
+    sent,
+    failed,
+    campaigns: touched.size,
+    batches,
+    ...(stopReason ? { reason: stopReason } : {}),
+  };
 }
-
 /** Applies a provider delivery webhook idempotently. */
 export async function applyDeliveryUpdate(input: {
   providerMessageId: string;

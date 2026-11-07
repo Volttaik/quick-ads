@@ -41,7 +41,7 @@ export default function Explore() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow="Explore" title="Trending on Quick Ads" subtitle="Live SMS campaigns from businesses using Quick Ads."
+      <PageHeader eyebrow="Explore" title="Trending on Quick Ads" subtitle="Live advertisements from businesses using Quick Ads."
         image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/cuw6rDVcs4uGwVbLyxnCmg/img_RN2fN5xiWmKLQHsR.jpg" alt="Character with magnifying glass" />} />
       <div className="flex flex-col gap-3 md:flex-row md:items-center">
         <Input value={query} onValueChange={setQuery} placeholder="Search ads" variant="bordered" startContent={<Search className="h-4 w-4 text-default-400" />} className="md:max-w-xs" isClearable onClear={() => setQuery('')} />

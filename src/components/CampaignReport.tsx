@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import { Button, Chip } from '@heroui/react';
 import { compact } from '@/lib/store';
-import { formatNaira } from '@/lib/packages';
 import type { Ad, CampaignRecipient, CampaignReport as CampaignReportData } from '@/lib/types';
 
 const recipientStatus: Record<
@@ -121,11 +120,11 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
           <Send className="h-4 w-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-medium">SMS campaign report</span>
+          <span className="block text-sm font-medium">Campaign report</span>
           <span className="block text-xs text-default-500">
             {report
               ? `${compact(report.totalSent)} sent · ${compact(report.delivered)} delivered · ${report.deliveryRate}% delivery rate`
-              : 'Delivery reports, SMS pages and provider cost'}
+              : 'Delivery reports, message pages and audience'}
           </span>
         </span>
         <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
@@ -143,18 +142,18 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
           ) : report ? (
             <div className="flex flex-col gap-5">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-                <Metric label="SMS sent" value={compact(report.totalSent)} hint="Submitted to provider" />
+                <Metric label="Messages sent" value={compact(report.totalSent)} hint="Accepted by the network" />
                 <Metric label="Delivered" value={compact(report.delivered)} hint="Provider confirmation" />
                 <Metric label="Failed" value={compact(report.failed)} hint="Rejected or undelivered" />
                 <Metric label="Pending" value={compact(report.pending)} hint="Awaiting status" />
-                <Metric label="SMS pages" value={compact(report.pages)} hint="Billed pages" />
+                <Metric label="Message pages" value={compact(report.pages)} hint="Pages used" />
                 <Metric label="Delivery rate" value={`${report.deliveryRate}%`} hint="Delivered / sent" />
               </div>
 
               <div className="grid gap-2 sm:grid-cols-3">
                 <Metric label="Recipients reached" value={compact(report.campaign.uniqueReached)} hint={`Target ${compact(report.campaign.targetReach)}`} />
                 <Metric label="Sent today" value={compact(report.sentToday)} hint={`${compact(report.sentYesterday)} yesterday`} />
-                <Metric label="Provider cost" value={formatNaira(report.costKobo / 100)} hint={`${formatNaira((report.costKobo || 0) / 100)} actual`} />
+                <Metric label="Link clicks" value={compact(report.clicks)} hint="Public page contacts" />
               </div>
 
               <div>
@@ -229,7 +228,7 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
               </div>
 
               <p className="text-[11px] leading-relaxed text-default-400">
-                “Submitted” means the SMS provider accepted the request. “Delivered” is only shown after the provider confirms delivery.
+                “Submitted” means the telecom network accepted the request. “Delivered” is only shown after the network confirms delivery.
                 Recipient numbers are masked; raw phone numbers never leave the server.
               </p>
             </div>

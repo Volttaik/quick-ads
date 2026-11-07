@@ -147,6 +147,14 @@ export type Ad = {
   id: string;
   title: string;
   message: string;
+  /** Advertiser name shown in the SMS introduction and public page. */
+  businessName: string;
+  /** Public, logged-out landing page for this advertisement. */
+  publicUrl: string;
+  /** True when this campaign was paid for with a Free Ad Standing. */
+  compensationApplied: boolean;
+  /** Deduplicated public landing-page views. */
+  views: number;
   category: string;
   /** Readable status derived from the submission lifecycle. */
   status: AdStatus;
@@ -209,6 +217,8 @@ export type Ad = {
 export type AdInput = {
   title: string;
   message: string;
+  /** Business or sender name used in the message and public page. */
+  businessName?: string;
   category?: string;
   contactPhone: string;
   websiteUrl?: string;
@@ -220,6 +230,35 @@ export type AdInput = {
   packageCode?: 'small' | 'medium' | 'mega';
   /** Saves the advertisement without queueing it for distribution. */
   draft?: boolean;
+  /** Consumes a claimed Free Ad Standing instead of starting a payment. */
+  freeAdStandingId?: string;
+};
+
+export type CompensationStanding = {
+  id: string;
+  status: 'available' | 'redeemed' | 'void' | 'review';
+  originalOrderId: string;
+  originalAdvertisementId: string;
+  originalTitle: string;
+  packageCode: string;
+  packageName: string;
+  packagePriceKobo: number;
+  targetReach: number;
+  durationDays: number;
+  replacementAdvertisementId: string | null;
+  claimedAt: string | null;
+  redeemedAt: string | null;
+  reviewNote: string;
+};
+
+export type CompensationSummary = {
+  eligible: boolean;
+  eligibleCount: number;
+  available: CompensationStanding | null;
+  redeemed: CompensationStanding | null;
+  reviewRequired: boolean;
+  reviewNote: string;
+  message: string;
 };
 
 export type Review = {

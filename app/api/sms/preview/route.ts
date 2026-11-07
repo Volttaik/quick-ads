@@ -6,45 +6,44 @@ import { estimateCampaign } from '@/lib/db/submissions';
 import { countEligibleContacts } from '@/lib/db/contacts';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { getPackage } from '@/lib/packages';
+import { appBaseUrl, advertisementPublicUrl } from '@/lib/public-url';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const schema = z.object({
+  businessName: z.string().max(60).optional(),
   title: z.string().max(200).default(''),
   message: z.string().max(2000).default(''),
-  websiteUrl: z.string().max(500).optional(),
-  contactPhone: z.string().max(40).optional(),
   packageCode: z.enum(['small', 'medium', 'mega']).optional(),
   advertisementId: z.string().uuid().optional(),
 });
 
 /**
- * Exact SMS preview for the copy the customer is writing: real page count and
- * provider cost, plus the current eligible-recipient count. No recipient-level
- * data is returned.
+ * Exact message preview for the copy the customer is writing: the real page
+ * count, the public advertisement link and the current eligible-recipient
+ * count. Provider cost remains an internal figure and is not sent to ordinary
+ * advertisers.
  */
 export async function POST(request: NextRequest) {
   try {
     assertSameOrigin(request);
     const user = await getSessionUser();
-    if (!user) throw new ApiError(401, 'Sign in to preview your SMS.');
+    if (!user) throw new ApiError(401, 'Sign in to preview your message.');
     const input = await parseBody(request, schema);
     const settings = await getSmsSettings();
     const selected = input.packageCode ? getPackage(input.packageCode) : null;
     const recipients = await countEligibleContacts(input.advertisementId);
 
-    // Without a package we preview at the smallest catalogue price so the
-    // customer can see the per-page cost before choosing.
-    const priceKobo = selected ? Math.round(selected.price * 100) : 0;
+    const adUrl = input.advertisementId
+      ? advertisementPublicUrl(input.advertisementId)
+      : `${appBaseUrl()}/a/00000000-0000-4000-8000-000000000000`;
+
     const estimate = estimateCampaign({
-      title: input.title || '',
-      message: input.message || '',
-      websiteUrl: input.websiteUrl,
-      contactPhone: input.contactPhone,
-      senderId: settings.senderId,
+      businessName: input.businessName || user.business || user.name,
+      adUrl,
       recipients: selected ? selected.targetReach : recipients,
-      priceKobo,
+      priceKobo: selected ? Math.round(selected.price * 100) : 0,
       costPerPageKobo: settings.costPerPageKobo,
     });
 
@@ -56,15 +55,12 @@ export async function POST(request: NextRequest) {
         pages: estimate.pages,
         unicode: estimate.unicode,
         remainingOnPage: estimate.remainingOnPage,
+        publicUrl: adUrl,
       },
       pricing: {
-        costPerPageKobo: settings.costPerPageKobo,
         recipients: estimate.recipients,
         eligibleRecipients: recipients,
-        priceKobo,
-        estimatedCostKobo: estimate.estimatedCostKobo,
-        estimatedProfitKobo: estimate.estimatedProfitKobo,
-        marginPercent: estimate.marginPercent,
+        priceKobo: selected ? Math.round(selected.price * 100) : 0,
         packageName: selected?.name || '',
       },
     });

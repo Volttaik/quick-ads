@@ -29,7 +29,7 @@ export default function MyAds() {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   // Always read the current list when this page is opened. The shared store
-  // may hold data from an earlier visit (or a request made before the bot
+  // may hold data from an earlier visit (or a request made before this page
   // updated a submission); refresh() deduplicates in-flight requests and can
   // never leave the page stuck in a loading state.
   useEffect(() => {
@@ -86,17 +86,11 @@ export default function MyAds() {
     if (key === 'edit') return router.push(`/app/ads/${ad.id}/edit`);
     if (key === 'view') return router.push(`/app/ads/${ad.id}`);
     if (key === 'delete') return setDeleting(ad);
-    if (key === 'pause' || key === 'resume' || key === 'archive') {
+    if (key === 'pause' || key === 'resume') {
       setBusy(ad.id);
       try {
         await adAction(ad.id, key);
-        toast.success(
-          key === 'pause'
-            ? 'Advertisement paused'
-            : key === 'resume'
-              ? 'Advertisement resumed'
-              : 'Advertisement archived',
-        );
+        toast.success(key === 'pause' ? 'Advertisement paused' : 'Advertisement resumed');
       } catch (error) {
         toast.error(error instanceof Error ? error.message : 'Could not update the ad.');
       } finally {
@@ -154,7 +148,7 @@ export default function MyAds() {
           <span className="grid h-12 w-12 place-items-center rounded-full bg-orange-50 text-primary"><Megaphone className="h-5 w-5" /></span>
           <div>
             <h2 className="text-lg font-semibold tracking-tight">No advertisements yet</h2>
-            <p className="mt-1 text-sm text-default-500">Create an SMS advertisement, choose a package and pay once. Quick Ads then delivers it to consented recipients through BulkSMS Nigeria.</p>
+            <p className="mt-1 text-sm text-default-500">Create an advertisement, choose a package and pay once. Quick Ads then distributes it through telecom services to eligible recipients across Nigeria.</p>
           </div>
           <Button as={Link} href="/app/create" color="primary" size="sm" className="font-medium" startContent={<Plus className="h-4 w-4" />}>New advertisement</Button>
         </div>
@@ -197,8 +191,7 @@ export default function MyAds() {
                           ) : (
                             <DropdownItem key="pause" isDisabled={!['pending', 'processing', 'published'].includes(ad.submissionStatus)}>Pause</DropdownItem>
                           )}
-                          <DropdownItem key="archive" isDisabled={ad.submissionStatus === 'processing' || ad.submissionStatus === 'cancelled'}>Archive</DropdownItem>
-                          <DropdownItem key="delete" color="danger" className="text-danger" isDisabled={Boolean(ad.package)}>Delete</DropdownItem>
+                          <DropdownItem key="delete" color="danger" className="text-danger" isDisabled={ad.submissionStatus === 'cancelled'}>Delete</DropdownItem>
                         </DropdownMenu>
                       </Dropdown>
                     </div>
@@ -222,7 +215,7 @@ export default function MyAds() {
       <Modal isOpen={!!deleting} onOpenChange={(open) => !open && setDeleting(null)} size="sm">
         <ModalContent>{(close) => <>
           <ModalHeader>Delete this advertisement?</ModalHeader>
-          <ModalBody><p className="text-sm text-default-500">&ldquo;{deleting?.title}&rdquo; and its submission record will be removed. This cannot be undone.</p></ModalBody>
+          <ModalBody><p className="text-sm text-default-500">&ldquo;{deleting?.title}&rdquo; will stop immediately and be removed from your advertisements. Payment history and delivery records are kept. This cannot be undone.</p></ModalBody>
           <ModalFooter><Button variant="light" onPress={close}>Cancel</Button><Button color="danger" isLoading={busy === deleting?.id} onPress={() => void confirmDelete()}>Delete</Button></ModalFooter>
         </>}</ModalContent>
       </Modal>

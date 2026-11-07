@@ -12,22 +12,40 @@ type RouteContext = { params: Promise<{ key: string[] }> };
 export async function GET(_request: NextRequest, context: RouteContext) {
   try {
     const user = await getSessionUser();
-    if (!user) throw new ApiError(401, 'Sign in to view this media.');
     const { key: parts } = await context.params;
     const key = parts.map((part) => decodeURIComponent(part)).join('/');
     if (!key || key.includes('..') || key.length > 500) throw new ApiError(400, 'Invalid media key.');
 
-    if (key.startsWith(`avatars/${user.id}/`)) {
-      // The owner may read their avatar.
+    let publicMedia = false;
+    if (key.startsWith('avatars/')) {
+      if (!user || !key.startsWith(`avatars/${user.id}/`)) {
+        throw new ApiError(403, 'This media is private.');
+      }
     } else if (key.startsWith('ads/')) {
-      const media = await one<{ owner_id: string; status: string }>(
-        `SELECT a.owner_id, a.status FROM advertisement_media m
-         JOIN advertisements a ON a.id = m.advertisement_id
-         WHERE m.object_key = ? LIMIT 1`,
+      const media = await one<{
+        owner_id: string;
+        status: string;
+        archived_at: string | null;
+        order_status: string | null;
+        submission_status: string | null;
+      }>(
+        `SELECT a.owner_id, a.status, a.archived_at,
+                o.status AS order_status, s.status AS submission_status
+           FROM advertisement_media m
+           JOIN advertisements a ON a.id = m.advertisement_id
+           LEFT JOIN advertisement_orders o ON o.advertisement_id = a.id
+           LEFT JOIN advertisement_submissions s ON s.advertisement_id = a.id
+          WHERE m.object_key = ? LIMIT 1`,
         [key],
       );
       if (!media) throw new ApiError(404, 'Media not found.');
-      if (media.owner_id !== user.id && media.status !== 'active') {
+      // A creative on a live public advertisement is public by design. Drafts,
+      // unpaid orders and deleted campaigns stay private to their owner.
+      publicMedia =
+        !media.archived_at &&
+        (media.order_status === 'successful' ||
+          ['pending', 'processing', 'published'].includes(media.submission_status || ''));
+      if ((!user || media.owner_id !== user.id) && !publicMedia) {
         throw new ApiError(403, 'This media is private.');
       }
     } else {
@@ -53,7 +71,7 @@ export async function GET(_request: NextRequest, context: RouteContext) {
       headers: {
         'content-type': object.ContentType || 'application/octet-stream',
         'content-length': object.ContentLength ? String(object.ContentLength) : '',
-        'cache-control': 'private, max-age=3600',
+        'cache-control': publicMedia ? 'public, max-age=300, s-maxage=3600' : 'private, max-age=3600',
         'content-disposition': 'inline',
         'x-content-type-options': 'nosniff',
       },

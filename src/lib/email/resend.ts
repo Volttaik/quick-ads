@@ -75,7 +75,7 @@ export async function sendWelcomeEmail(user: { id: string; email: string; name: 
     subject: 'Welcome to Quick Ads',
     html: shell(
       `Welcome, ${user.name.split(' ')[0]}`,
-      'Your account is ready. Create an advertisement and submit it. Quick Ads verifies payment and delivers approved campaigns to consented recipients through BulkSMS Nigeria.',
+      'Your account is ready. Create an advertisement and submit it. Quick Ads verifies payment and distributes approved campaigns to eligible recipients across Nigeria through telecom services.',
       { label: 'Open Quick Ads', href: `${process.env.APP_URL || 'http://localhost:3000'}/app` },
     ),
   });

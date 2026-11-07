@@ -26,7 +26,7 @@ function Hero() {
       <div className="mx-auto grid max-w-7xl items-end gap-8 px-6 pt-16 md:grid-cols-2 md:pt-20">
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} className="pb-16 md:pb-28">
           <h1 className="text-4xl font-semibold leading-[1.05] tracking-tight text-foreground md:text-6xl">Welcome to Quick Ads.</h1>
-          <p className="mt-5 max-w-lg text-lg text-default-600">Write a short advertisement, choose a package and pay once. Quick Ads validates consent and delivers your message by SMS to real phones across Nigeria — so buyers call, visit and order directly.</p>
+          <p className="mt-5 max-w-lg text-lg text-default-600">Write a short advertisement, choose a package and pay once. Quick Ads distributes it through telecom services to real phones across Nigeria — so buyers call, visit and order directly.</p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button as={Link} href="/register" color="primary" size="lg" endContent={<ArrowRight className="h-4 w-4" />} className="font-medium">Post your first ad</Button>
             <Button as="a" href="#how" variant="bordered" size="lg" className="font-medium">See how it works</Button>
@@ -42,15 +42,15 @@ function Hero() {
 }
 
 const steps = [
-  { icon: Upload, t: 'Write your SMS ad', d: 'Add a title, a concise message, your website link and a contact phone number.', img: 'record' },
-  { icon: Send, t: 'Quick Ads distributes it', d: 'We validate consent and Do-Not-Disturb status, then deliver through BulkSMS Nigeria.', img: 'talk' },
-  { icon: BarChart3, t: 'Track every delivery', d: 'Follow submitted, delivered and failed messages with real provider delivery reports.', img: 'celebrate' },
+  { icon: Upload, t: 'Write your advertisement', d: 'Add an image, a title, a description, your website link and a contact phone number.', img: 'record' },
+  { icon: Send, t: 'Quick Ads distributes it', d: 'We check consent and Do-Not-Disturb status, then send a short text message with your public advertisement link.', img: 'talk' },
+  { icon: BarChart3, t: 'Track every delivery', d: 'Follow sent, delivered and failed messages, plus views and clicks on your public page.', img: 'celebrate' },
 ];
 
 function How() {
   return (
     <section id="how" className="mx-auto max-w-7xl px-6 py-24">
-      <motion.div {...rise} className="max-w-2xl"><p className="text-sm font-medium text-primary">How it works</p><h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">From SMS campaign to delivery report</h2></motion.div>
+      <motion.div {...rise} className="max-w-2xl"><p className="text-sm font-medium text-primary">How it works</p><h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">From advertisement to delivery report</h2></motion.div>
       <div className="mt-12 grid gap-5 md:grid-cols-3">
         {steps.map((s, i) => (
           <motion.div key={s.t} {...rise} transition={{ ...rise.transition, delay: i * 0.08 }}>
@@ -74,9 +74,9 @@ function How() {
 
 const feats = [
   { icon: Users, t: 'Consent-first audience', d: 'Messages only reach contacts with recorded consent, an approved request and no DND registration.' },
-  { icon: MessageCircle, t: 'Buyers contact you directly', d: 'Every SMS carries your phone number and website so interested buyers can act immediately.' },
-  { icon: Zap, t: 'No ad manager needed', d: 'Submit once and let Quick Ads handle validation, SMS delivery, retries and reporting.' },
-  { icon: ShieldCheck, t: 'Reviewed and safe', d: 'Every ad is checked by our team before the Ad Service distributes it.' },
+  { icon: MessageCircle, t: 'Buyers contact you directly', d: 'Your public advertisement page carries your phone number and website so interested buyers can act immediately.' },
+  { icon: Zap, t: 'No ad manager needed', d: 'Submit once and let Quick Ads handle validation, distribution, retries and reporting.' },
+  { icon: ShieldCheck, t: 'Reviewed and safe', d: 'Every advertisement is checked before Quick Ads distributes it.' },
 ];
 
 function Features() {
@@ -142,7 +142,7 @@ function CTA() {
           <CardBody className="flex flex-col items-center gap-6 p-0 md:flex-row md:items-end">
             <div className="flex-1 p-10 md:p-14">
               <h2 className="text-3xl font-semibold tracking-tight text-white md:text-4xl">Ready to get your products seen?</h2>
-              <p className="mt-3 max-w-md text-zinc-400">Join thousands of sellers reaching buyers across Nigeria by SMS every day.</p>
+              <p className="mt-3 max-w-md text-zinc-400">Join thousands of sellers reaching buyers across Nigeria every day.</p>
               <Button as={Link} href="/register" color="primary" size="lg" className="mt-8 font-medium" endContent={<ArrowRight className="h-4 w-4" />}>Create a free account</Button>
             </div>
             <div className="flex h-72 items-end justify-center rounded-tl-[80px] bg-gradient-to-br from-orange-100 to-orange-50 px-10 md:h-80">

@@ -108,25 +108,32 @@ export function prepareSmsText(value: string) {
   return { text: original, segments: measureSms(original) };
 }
 
-/** Renders the SMS body from an advertisement, without any rich media. */
+function truncate(value: string, max: number) {
+  const text = String(value || '').trim();
+  return text.length > max ? `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…` : text;
+}
+
+/**
+ * Renders the short SMS introduction. The advertisement itself lives on the
+ * public landing page; the SMS only introduces the advertiser and links to it.
+ *
+ * The advertiser's name is always used when available. Copy is never silently
+ * lost: the full title, description, image and contact details are on the
+ * landing page, while this text stays deliberately compact enough to fit one
+ * page for most business names. The preview shows the exact page count.
+ */
 export function composeAdvertisementSms(input: {
-  title: string;
-  message: string;
+  businessName?: string;
+  adUrl: string;
+  /** Kept for callers that still pass the old fields; not used in the text. */
+  title?: string;
+  message?: string;
   websiteUrl?: string;
   contactPhone?: string;
   senderId?: string;
 }) {
-  const title = input.title.trim();
-  const message = input.message.trim();
-  const lines: string[] = [];
-  if (title) lines.push(title);
-  if (message && message !== title) lines.push(message);
-  if (input.websiteUrl) lines.push(input.websiteUrl.trim());
-  if (input.contactPhone) lines.push(`Call: ${input.contactPhone.trim()}`);
-  const body = lines.filter(Boolean).join('\n');
+  const name = truncate(input.businessName || 'Quick Ads', 32) || 'Quick Ads';
+  const url = String(input.adUrl || '').trim();
   // Promotional SMS must always carry an opt-out instruction.
-  if (!/\bstop\b/i.test(body)) {
-    lines.push(input.senderId ? `Reply STOP to opt out (${input.senderId})` : 'Reply STOP to opt out');
-  }
-  return lines.filter(Boolean).join('\n');
+  return `Hi, I'm ${name}. A special offer for you: ${url} Reply STOP to opt out`;
 }

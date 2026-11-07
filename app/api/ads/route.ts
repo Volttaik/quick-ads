@@ -26,7 +26,10 @@ export async function POST(request: NextRequest) {
     const input = await parseBody(request, adInputSchema);
     if (!input.contactPhone) throw new ApiError(422, 'Enter the phone number interested customers should use.');
 
-    const ad = await createAdvertisement(user.id, input);
+    const ad = await createAdvertisement(user.id, {
+      ...input,
+      businessName: input.businessName || user.business || user.name,
+    });
     return json({ ad }, 201);
   } catch (error) {
     return errorResponse(error);

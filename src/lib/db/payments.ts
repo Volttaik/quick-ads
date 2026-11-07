@@ -19,6 +19,7 @@ import {
 import { campaignEnd, recordCampaignEvent } from '@/lib/db/campaigns';
 import { estimateCampaign } from '@/lib/db/submissions';
 import { getSmsSettings } from '@/lib/db/sms-settings';
+import { advertisementPublicUrl } from '@/lib/public-url';
 
 export type PaymentStatus = 'pending' | 'successful' | 'failed' | 'abandoned';
 
@@ -161,8 +162,14 @@ function assertPayable(ad: PayableAdRow | null) {
  * that stops a campaign before provider cost exceeds the amount paid.
  */
 async function snapshotSmsPricing(advertisementId: string, orderId: string) {
-  const ad = await one<{ title: string; description: string; website_url: string; contact_phone: string }>(
-    'SELECT title, description, website_url, contact_phone FROM advertisements WHERE id = ?',
+  const ad = await one<{
+    title: string;
+    description: string;
+    business_name: string;
+    website_url: string;
+    contact_phone: string;
+  }>(
+    'SELECT title, description, business_name, website_url, contact_phone FROM advertisements WHERE id = ?',
     [advertisementId],
   );
   if (!ad) return;
@@ -172,11 +179,8 @@ async function snapshotSmsPricing(advertisementId: string, orderId: string) {
     [orderId],
   );
   const estimate = estimateCampaign({
-    title: ad.title,
-    message: ad.description,
-    websiteUrl: ad.website_url,
-    contactPhone: ad.contact_phone,
-    senderId: settings.senderId,
+    businessName: ad.business_name,
+    adUrl: advertisementPublicUrl(advertisementId),
     recipients: Number(order?.target_reach) || 0,
     priceKobo: Number(order?.amount_kobo) || 0,
     costPerPageKobo: settings.costPerPageKobo,

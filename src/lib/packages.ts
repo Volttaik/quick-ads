@@ -8,10 +8,10 @@
 export const CURRENCY = 'NGN';
 
 /**
- * BulkSMS Nigeria list price used for margin reporting, in kobo per SMS page.
- * The real cost of each campaign is read from the provider response; this is
- * only the estimate shown before a campaign is paid for. Override with
- * SMS_COST_PER_PAGE_KOBO when the account's negotiated rate differs.
+ * Internal SMS page cost used for margin reporting, in kobo per page. The real
+ * cost of each campaign is read from the provider response; this is only the
+ * estimate used by the budget guard. Override with SMS_COST_PER_PAGE_KOBO when
+ * the account's negotiated rate differs. It is never shown to advertisers.
  */
 export const SMS_COST_PER_PAGE_KOBO = 649;
 

@@ -1,9 +1,14 @@
 # Quick Ads
 
-Quick Ads is a **paid SMS advertising platform**. Advertisers create an
-advertisement, choose a one-off campaign package and pay through Paystack. Only
-a server-verified payment makes the advertisement eligible for SMS distribution
-to consented recipients.
+Quick Ads is a **paid advertising platform**. Advertisers create an
+advertisement with an image, choose a one-off package and pay through Paystack.
+Only a server-verified payment makes the campaign eligible for distribution to
+eligible recipients by text message through telecom services in Nigeria.
+
+Every advertisement also has a **public landing page** at
+`<APP_URL>/a/<advertisement-id>`. The SMS is a short personal introduction from
+the advertiser with a link to that page; the page carries the image, full
+description and contact actions. Recipients never need an account.
 
 Packages (one payment per campaign, never a subscription):
 
@@ -13,34 +18,31 @@ Packages (one payment per campaign, never a subscription):
 | Medium Campaign | ₦5,000 | 500+ | 14 days |
 | Mega Campaign | ₦10,000 | 1,000+ | 30 days |
 
-Prices are unchanged from the previous catalogue. SMS cost is calculated per
-page from the provider response and reported alongside the selling price so the
-margin is visible.
+Prices are unchanged. The internal SMS page cost is never shown to advertisers.
 
 ## Architecture
 
 ```
 Advertiser browser
   └── Next.js application (App Router, Vercel)
-        ├── accounts, SMS advertisement submission and package selection
+        ├── accounts, advertisement creation, packages and public pages
         ├── Paystack checkout + server-verified webhook/callback
-        ├── Turso Cloud (users, ads, orders, payments, submissions, SMS messages)
-        ├── Cloudflare R2 (optional creative images)
-        ├── BulkSMS Nigeria v2 client (server-only API key)
-        └── protected SMS worker + delivery webhook
+        ├── Turso Cloud (users, ads, orders, payments, submissions, SMS, views)
+        ├── Cloudflare R2 (advertisement images)
+        ├── SMS provider client (server-only API key)
+        └── protected dispatch worker + delivery webhook
 
-Vercel Cron (every minute)
-  └── POST/GET /api/cron/sms
-        ├── claims a bounded batch from the durable sms_messages queue
-        ├── sends through BulkSMS Nigeria
-        ├── applies retries with backoff and idempotency
-        └── polls delivery reports as a webhook fallback
+Public visitor
+  └── /a/<advertisement-id>   (no login)
+        ├── image, business name, description, contact actions
+        ├── page-view counting (one per visitor per day)
+        └── /api/ads/<id>/click?to=call|whatsapp|website|…
 ```
 
 - One database. There is no separate messaging database or service.
-- The provider integration is isolated in `src/lib/sms/` (`bulksms.ts`,
-  `provider.ts`, `phone.ts`, `segments.ts`), so another SMS provider can be
-  added without changing campaigns, payments or reporting.
+- Provider integration is isolated in `src/lib/sms/` (`bulksms.ts`,
+  `provider.ts`, `phone.ts`, `segments.ts`). Campaign logic depends on
+  `src/lib/sms/provider.ts`, not on a specific vendor.
 - `db/migrations/` — versioned SQL applied automatically on first use and by
   `npm run db:migrate`.
 
@@ -57,54 +59,114 @@ draft ──choose package──> awaiting_payment ──verified payment──>
                                   published                    failed             expired
 ```
 
-- The browser only writes advertisements, optional media and an unpaid order.
-  The queue row is inserted **after** Paystack verification, not when the form
-  is submitted.
-- A failed, abandoned or cancelled checkout leaves the advertisement editable
-  and payable again; retrying reuses the same order and advertisement.
-- The worker claims a small batch per run, paced by the remaining target and the
-  purchased window. Each campaign day is capped by `daily_delivery_allowance`.
-- A failed message is retried with exponential backoff while `attempts <
-  max_attempts`. A restart cannot duplicate a send: one row exists per
-  `(submission_id, phone)` and the row is atomically moved `queued → submitting`
-  before the provider call.
+- The browser writes the advertisement, optional media and an unpaid order.
+  The queue row is inserted **after** Paystack verification.
+- A failed or abandoned checkout leaves the advertisement editable and payable
+  again; retrying reuses the same order and advertisement.
+- Pausing stops future batches without deleting anything. Resume continues from
+  the remaining eligible recipients; already processed numbers are never resent.
+- Delete stops delivery and hides the advertisement. Paid campaigns are
+  deactivated rather than erased: orders, verified payments, message rows and
+  campaign events are retained for audit.
+- `published` means at least one message was accepted by the provider. Delivery
+  is reported separately and only from provider evidence.
+
+## Batching and reliability
+
+- The worker (`/api/cron/sms`) processes campaigns in small batches: **25
+  recipients per batch** by default (`sms_settings.batch_size`), up to **4
+  batches per invocation** (`SMS_MAX_BATCHES_PER_RUN`), with a short pause
+  (`SMS_BATCH_DELAY_MS`, default 300 ms) between batches.
+- One row per `(submission_id, phone)` in `sms_messages` is the duplicate guard.
+  A row is atomically moved `queued → submitting` before the provider call, so
+  two workers cannot process the same recipient.
+- Temporary failures retry with exponential backoff up to `max_attempts`.
+  Permanently invalid numbers fail and are not retried indefinitely.
 - A message left `submitting` by a crashed process is marked failed rather than
   retried, because the provider may already have accepted it.
-- A campaign stops honestly when the reach target is met, the purchased window
-  ends, no eligible recipients remain, or the actual provider cost reaches the
-  amount paid. It never reports provider acceptance as delivery.
+- The worker checks the provider wallet before claiming messages. A low balance
+  leaves everything queued and reports `provider_balance_low`; the campaign
+  resumes after a top-up.
+- Progress survives function termination and deployment restarts because all
+  queue state is in Turso.
+- `vercel.json` registers a single daily cron, which is what the Vercel Hobby
+  plan allows. **No additional cron jobs are required.** For faster delivery,
+  call the same protected route from an external scheduler with
+  `Authorization: Bearer $CRON_SECRET`; nothing else changes.
 
-## SMS eligibility
+## Public advertisement pages
 
-A contact is messageable only when **all** of the following hold:
+- `GET /a/<advertisement-id>` renders the advertisement for a logged-out
+  visitor. It works independently of dashboard authentication.
+- Only paid or queued campaigns are visible. Drafts, unpaid orders and deleted
+  campaigns return 404.
+- The image is served from `R2_PUBLIC_URL` when configured, otherwise through
+  `/api/media/...`, which now allows public reads for creatives on live
+  advertisements.
+- Views are counted once per visitor per campaign per UTC day in
+  `advertisement_views`. Contact buttons go through `/api/ads/<id>/click`, which
+  records the click and redirects to the advertiser's phone, WhatsApp or site.
+- Legacy `/t/<token>` links continue to redirect to the advertiser destination.
 
-- `sms_contacts.consent_status = 'subscribed'` (explicit opt-in, never assumed
-  from possession of a number);
-- `approval_status = 'approved'` (owner decision);
-- `dnd_status <> 'registered'`;
-- the number is not in `sms_suppressions` (STOP, DND, complaint, manual);
-- it has not received a campaign message inside the configured spacing window;
-- it is within the daily and weekly per-recipient advertisement limits;
-- the global hourly and daily send ceilings still have capacity.
+## SMS message
 
-Sending to a number once is never treated as permission to send again. STOP is
-durable in `sms_suppressions` even if the contact row is later removed.
+The message is deliberately short; the full advertisement lives on the landing
+page. The advertiser name is always used when available:
 
-Nigerian numbers are normalized to `234XXXXXXXXXX` (international digits) before
-storage or provider submission. Invalid, duplicate, missing and unsupported
-numbers are rejected without inventing a value.
-
-## SMS formatting and pricing
+```
+Hi, I'm <Business Name>. A special offer for you: <APP_URL>/a/<id> Reply STOP to opt out
+```
 
 - GSM-7 and Unicode detection happens before sending.
 - GSM-7: 160 characters for one page, 153 per page after that. Extension
   characters count as two.
 - Unicode: 70 characters for one page, 67 per page after that.
-- Non-GSM text (for example emoji) is sent with `unicode: true` rather than
-  being silently stripped or truncated.
-- The exact page count, provider cost, selling price and estimated margin are
-  shown before payment and stored on the order
-  (`price_per_page_kobo`, `estimated_pages`, `estimated_cost_kobo`).
+- The exact page count and the public link are shown in the preview before
+  payment or submission. No advertising copy is silently truncated.
+- Promotional messages always include an opt-out instruction, and its length is
+  included in the page/cost estimate.
+
+## Recipient eligibility
+
+A contact is messageable only when all of the following hold:
+
+- consent is recorded (`require_consent` can relax this to "not unsubscribed";
+  it is an owner setting, never a customer one);
+- approval is not rejected (`require_approval` can require explicit approval);
+- `dnd_status <> 'registered'`;
+- the number is not in `sms_suppressions` (STOP, DND, complaint, manual);
+- it has not received a campaign message inside the spacing window;
+- it is within the daily and weekly per-recipient advertisement limits;
+- the global hourly and daily ceilings still have capacity.
+
+STOP remains durable in `sms_suppressions` even if the contact row is removed.
+The existing directory (about 2,000+ numbers) is preserved; importing a number
+never implies permission by itself.
+
+## Free Ad Standing compensation
+
+`free_ad_standings` records one complimentary placement for each paid campaign
+that never launched.
+
+Eligibility is decided **on the server** from the payment/campaign records:
+
+1. the order is `successful` with a verified paid timestamp;
+2. exactly one successful payment exists for that order (ambiguous records are
+   flagged for review and never granted);
+3. no message for that advertisement was ever submitted to the provider
+   (`submitted`, `accepted` or `delivered` means it did launch);
+4. the purchase has not already been compensated.
+
+`GET /api/compensation` returns the server-verified status.
+`POST /api/compensation` claims one standing. `original_order_id` is unique, so
+the claim is atomic and a double click cannot grant twice.
+
+The dashboard shows the explanation and the **Claim Free Ad Standing** action.
+A claimed standing appears as available; the replacement advertisement is
+created through `/app/create?standing=<id>` without another payment. Creating
+it atomically marks the standing `redeemed` and links the replacement through
+`advertisement_orders.free_ad_standing_id`. The original order, payment and
+pending campaign record are left untouched.
 
 ## Security model
 
@@ -114,15 +176,15 @@ numbers are rejected without inventing a value.
 - Paystack references are unique, the webhook signature is verified over the raw
   body, and every `charge.success` is re-verified with Paystack before an order
   is marked paid. Settlement is idempotent.
-- The BulkSMS API key is server-only and never returned to a browser.
+- The SMS API key is server-only and never returned to a browser or public page.
 - The worker is protected by `CRON_SECRET`; the provider webhook is protected by
-  a long random secret in its callback URL (the provider does not sign
-  webhooks), compared in constant time.
+  a long random secret in its callback URL, compared in constant time.
 - The delivery webhook is idempotent via `sms_delivery_events`.
 - Advertisers never see raw recipient numbers; campaign reports mask them.
-- Contact management and provider diagnostics are limited to emails listed in
-  `ADMIN_EMAILS`.
+- Public advertisement pages expose only the advertisement's own content and
+  the advertiser's published contact details.
 - R2 uploads use short-lived presigned PUT URLs with type and size validation.
+- Contact management and provider diagnostics are limited to `ADMIN_EMAILS`.
 
 ## Local development
 
@@ -143,14 +205,14 @@ explicitly when deploying:
 npm run db:migrate
 ```
 
-Sending real SMS requires a BulkSMS Nigeria token, an approved sender ID and
+Sending real messages requires a provider API key, an approved sender ID and
 credit. Use the sandbox base URL while integrating:
 
 ```bash
 BULKSMS_BASE_URL=https://www.bulksmsnigeria.com/api/sandbox/v2
 ```
 
-The worker can be triggered locally after setting `CRON_SECRET`:
+Trigger the worker locally:
 
 ```bash
 curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/sms
@@ -158,49 +220,55 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/sms
 
 ## Environment variables
 
+No WhatsApp or Baileys variable is required. Remove any bot URL, session
+directory, bot token or WhatsApp authentication variable left in a deployment.
+
 | Variable | Purpose |
 | --- | --- |
-| `APP_URL` | Public website URL used in emails, links and the webhook callback |
+| `APP_URL` | Public website URL used in advertisement links, emails and webhooks |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Turso database |
-| `R2_*` | Optional creative image storage |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Image storage |
+| `R2_PUBLIC_URL` | Optional public R2 domain for fast landing-page images |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Transactional email |
+| `NEXT_PUBLIC_SUPPORT_EMAIL` | Support address on the Help page |
 | `PAYSTACK_SECRET_KEY` | Paystack secret key (server-only) |
-| `BULKSMS_API_KEY` | BulkSMS Nigeria API token (server-only) |
+| `BULKSMS_API_KEY` | SMS provider API token (server-only) |
 | `BULKSMS_SENDER_ID` | Approved sender ID (max 11 characters) |
 | `BULKSMS_WEBHOOK_SECRET` | Secret in the delivery callback URL |
-| `CRON_SECRET` | Bearer token for the SMS worker |
-| `SMS_COST_PER_PAGE_KOBO` | Estimated provider cost per page for margin display |
+| `BULKSMS_BASE_URL`, `BULKSMS_GATEWAY`, `SMS_PROVIDER` | Optional provider overrides |
+| `CRON_SECRET` | Bearer token for the dispatch worker |
+| `QUICK_ADS_TRACKING_SECRET` | Signs public click links and view fingerprints |
+| `SMS_COST_PER_PAGE_KOBO` | Internal page cost for the budget guard |
+| `SMS_BATCH_DELAY_MS`, `SMS_MAX_BATCHES_PER_RUN` | Batch pacing controls |
 | `ADMIN_EMAILS` | Owner-only contact management and diagnostics |
+
+`SMS_SERVICE_SECRET` from the old WhatsApp integration is only read as a
+fallback for `QUICK_ADS_TRACKING_SECRET` so already-shared links keep working.
+Set `QUICK_ADS_TRACKING_SECRET`, then remove `SMS_SERVICE_SECRET`.
 
 ## Deployment
 
-### Vercel (website + worker)
-
-1. Import this repository with the root directory set to the repository root.
+1. Import the repository with the root directory set to `quick-ads`.
 2. Build command `npm run build`.
 3. Set the variables above. `BULKSMS_API_KEY`, `PAYSTACK_SECRET_KEY`,
-   `BULKSMS_WEBHOOK_SECRET` and `CRON_SECRET` are server-only.
+   `BULKSMS_WEBHOOK_SECRET`, `CRON_SECRET` and `QUICK_ADS_TRACKING_SECRET` are
+   server-only.
 4. Run `npm run db:migrate` once against Turso before the first deploy.
-5. `vercel.json` registers `/api/cron/sms` every minute. Vercel sends the cron
-   request with `Authorization: Bearer $CRON_SECRET` when `CRON_SECRET` is set.
-   On plans that do not allow per-minute cron, call the same route from an
-   external scheduler with the same bearer token.
-6. In the Paystack dashboard, enable
-   `https://<APP_URL>/api/payments/paystack/webhook` for `charge.success` and
-   `charge.failed`.
-7. In the BulkSMS Nigeria dashboard, register the approved sender ID and paste
-   the API token into the deployment environment. No callback URL needs to be
-   configured there: every send passes
-   `callback_url=https://<APP_URL>/api/webhooks/bulksms?secret=<BULKSMS_WEBHOOK_SECRET>`.
+5. Confirm the Vercel project has a single daily cron for `/api/cron/sms`
+   (`vercel.json`). Vercel sends `Authorization: Bearer $CRON_SECRET`.
+6. In Paystack, enable `https://<APP_URL>/api/payments/paystack/webhook` for
+   `charge.success` and `charge.failed`.
+7. In the provider dashboard, register the approved sender ID and paste the API
+   token into the deployment environment. The callback URL is passed on every
+   send: `https://<APP_URL>/api/webhooks/bulksms?secret=<BULKSMS_WEBHOOK_SECRET>`.
 
-### Database migration
+### Database migrations
 
-Migration `014_sms_distribution.sql` is in-place and non-destructive to business
-records. It copies existing phone numbers and consent state into `sms_contacts`,
-copies historic per-recipient delivery rows into `sms_messages`, records STOP
-suppressions, gives paid orders an SMS pricing snapshot, and only then drops the
-inactive WhatsApp tables. Customer accounts, advertisements, orders, payments
-and campaign history are preserved.
+`014_sms_distribution.sql` copied the WhatsApp-era numbers and history into
+`sms_contacts` / `sms_messages` and then dropped the inactive tables.
+`016_landing_pages_and_compensation.sql` adds the advertiser name, public page
+views and the compensation ledger. Both are additive to all accounts, orders,
+payments and delivery records.
 
 ## Testing
 
@@ -209,32 +277,30 @@ npm run typecheck
 npm run build
 ```
 
-Provider and delivery testing requires real credentials. Before a production
-rollout:
+Before a production rollout:
 
-1. `GET /api/admin/sms` (as an `ADMIN_EMAILS` user) confirms the configured
-   provider, balance and approved sender IDs.
+1. `GET /api/admin/sms` (as an `ADMIN_EMAILS` user) confirms the provider,
+   balance and approved sender IDs.
 2. Send one message to an authorized test number and confirm the returned
-   `message_id`.
+   message id.
 3. Trigger the worker once and confirm the message reaches `submitted`, then
    `delivered` after the webhook or report poll.
-4. Send the same campaign twice and confirm the one-row-per-recipient constraint
-   and the provider duplicate response prevent a second delivery.
-5. Simulate a failed message and confirm backoff, then recovery.
-6. Verify a small paid campaign and confirm the Paystack webhook unlocks exactly
-   one queue row.
-7. Confirm existing accounts, phone numbers and past campaigns still appear.
+4. Confirm a second run does not resend an already processed recipient.
+5. Create a small campaign, open its `/a/<id>` page while logged out, and verify
+   the image, business details and contact actions.
+6. Pause and resume the campaign; confirm no successful message is resent and
+   the remaining queue continues.
+7. Claim a Free Ad Standing as an eligible customer, create the replacement and
+   confirm it submits without another payment. Claim again and confirm it is
+   refused. Confirm the original payment and order are unchanged.
 
 Do not run a large campaign during initial testing.
 
 ## Operational notes
 
-- `published` means at least one message was submitted; delivery is reported
-  separately and only from provider evidence.
 - Package reach figures are targets, not guaranteed deliveries. Any shortfall is
   recorded rather than invented.
-- If the webhook is missed, the worker polls `/api/v2/delivery-reports` for
-  recent submitted message IDs.
+- If the delivery webhook is missed, the worker polls the provider's delivery
+  reports for recent submitted message ids.
 - A campaign that exhausts its paid amount stops and records why. Its order
-  status remains paid; the provider cost and page count are available in the
-  report.
+  status remains paid.

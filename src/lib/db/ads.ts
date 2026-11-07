@@ -7,14 +7,16 @@ import { publicMediaUrl } from '@/lib/storage/r2';
 import { estimateCampaign, parseSummary } from '@/lib/db/submissions';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { abandonOrder, getOrderByAd, orderInsertStatement } from '@/lib/db/payments';
-import { recordCampaignEvent } from '@/lib/db/campaigns';
+import { campaignEnd, recordCampaignEvent } from '@/lib/db/campaigns';
 import { getPackage } from '@/lib/packages';
+import { advertisementPublicUrl } from '@/lib/public-url';
 
 export type AdRow = {
   id: string;
   owner_id: string;
   title: string;
   description: string;
+  business_name?: string;
   category?: string;
   status: string;
   contact_phone: string;
@@ -59,6 +61,8 @@ export type AdRow = {
   order_reference?: string | null;
   paid_at?: string | null;
   order_verified_at?: string | null;
+  free_ad_standing_id?: string | null;
+  view_count?: number | null;
 };
 
 const AD_SELECT = `
@@ -102,6 +106,9 @@ const AD_SELECT = `
         AND d.submitted_at >= strftime('%Y-%m-%dT00:00:00.000Z', 'now')) AS sent_today,
     (SELECT COUNT(*) FROM advertisement_clicks c
       WHERE c.advertisement_id = a.id) AS click_count,
+    (SELECT COUNT(*) FROM advertisement_views v
+      WHERE v.advertisement_id = a.id) AS view_count,
+    o.free_ad_standing_id AS free_ad_standing_id,
     o.status AS order_status,
     o.reference AS order_reference,
     o.paid_at AS paid_at,
@@ -197,6 +204,10 @@ export function serializeAd(row: AdRow): Ad {
     id: row.id,
     title: row.title,
     message: row.description,
+    businessName: row.business_name || '',
+    publicUrl: advertisementPublicUrl(row.id),
+    compensationApplied: Boolean(row.free_ad_standing_id),
+    views: Number(row.view_count) || 0,
     category: row.category || 'General Products & Services',
     status: submissionStatus === 'draft' ? 'draft' : submissionStatus,
     thumbnail: mediaUrl || '/ad-placeholder.svg',
@@ -233,8 +244,8 @@ export function serializeAd(row: AdRow): Ad {
       ? {
           code: row.package_code || '',
           name: row.package_name || '',
-          price: Number(row.amount_kobo) / 100,
-          amountKobo: Number(row.amount_kobo) || 0,
+          price: row.free_ad_standing_id ? 0 : Number(row.amount_kobo) / 100,
+          amountKobo: row.free_ad_standing_id ? 0 : Number(row.amount_kobo) || 0,
           currency: row.currency || 'NGN',
           targetReach,
           durationDays,
@@ -248,7 +259,10 @@ export function serializeAd(row: AdRow): Ad {
 }
 
 export async function listAds(ownerId: string) {
-  const result = await all<AdRow>(`${AD_SELECT} WHERE a.owner_id = ? ORDER BY a.created_at DESC`, [ownerId]);
+  const result = await all<AdRow>(
+    `${AD_SELECT} WHERE a.owner_id = ? AND a.archived_at IS NULL ORDER BY a.created_at DESC`,
+    [ownerId],
+  );
   return result.map(serializeAd);
 }
 
@@ -278,7 +292,9 @@ function assertMediaKey(ownerId: string, key: string) {
 }
 
 export async function createAdvertisement(ownerId: string, input: AdInput): Promise<Ad> {
+  if (input.freeAdStandingId) return createCompensatedAdvertisement(ownerId, input);
   const draft = input.draft === true;
+  const businessName = String(input.businessName || '').trim().slice(0, 60);
   // SMS is text-only: creative media is optional and never required to submit.
   if (input.media) assertMediaKey(ownerId, input.media.key);
 
@@ -293,14 +309,15 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
   const statements: { sql: string; args: Array<string | number> }[] = [
     {
       sql: `INSERT INTO advertisements
-        (id, owner_id, title, description, category, status, contact_phone, website_url,
+        (id, owner_id, title, description, business_name, category, status, contact_phone, website_url,
          instagram_url, facebook_url, other_social_url, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         ownerId,
         input.title.trim(),
         input.message.trim(),
+        businessName,
         input.category || 'General Products & Services',
         draft ? 'draft' : 'pending',
         input.contactPhone,
@@ -322,7 +339,7 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
     });
   }
   // A campaign is created unpaid. Payment verification creates the
-  // submission, so an unpaid advertisement can never reach the bot queue.
+  // submission, so an unpaid advertisement can never reach the delivery queue.
   if (!draft && selectedPackage) {
     statements.push(orderInsertStatement({ advertisementId: id, ownerId, package: selectedPackage, now }));
   }
@@ -336,19 +353,22 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
 
 /** Keeps the pre-payment SMS page/cost estimate on the order current. */
 async function snapshotAdvertisementPricing(advertisementId: string) {
-  const ad = await one<{ title: string; description: string; website_url: string; contact_phone: string }>(
-    'SELECT title, description, website_url, contact_phone FROM advertisements WHERE id = ?',
+  const ad = await one<{
+    title: string;
+    description: string;
+    business_name: string;
+    website_url: string;
+    contact_phone: string;
+  }>(
+    'SELECT title, description, business_name, website_url, contact_phone FROM advertisements WHERE id = ?',
     [advertisementId],
   );
   const order = await getOrderByAd(advertisementId);
   if (!ad || !order) return;
   const settings = await getSmsSettings();
   const estimate = estimateCampaign({
-    title: ad.title,
-    message: ad.description,
-    websiteUrl: ad.website_url,
-    contactPhone: ad.contact_phone,
-    senderId: settings.senderId,
+    businessName: ad.business_name,
+    adUrl: advertisementPublicUrl(advertisementId),
     recipients: Number(order.target_reach) || 0,
     priceKobo: Number(order.amount_kobo) || 0,
     costPerPageKobo: settings.costPerPageKobo,
@@ -365,6 +385,139 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+/** Creates a replacement campaign against a claimed Free Ad Standing. */
+async function createCompensatedAdvertisement(ownerId: string, input: AdInput): Promise<Ad> {
+  const standingId = input.freeAdStandingId;
+  if (!standingId) throw new ApiError(422, 'Choose the complimentary placement to use.');
+  const standing = await one<{
+    id: string;
+    owner_id: string;
+    original_order_id: string;
+    package_code: 'small' | 'medium' | 'mega';
+    package_name: string;
+    package_price_kobo: number;
+    target_reach: number;
+    duration_days: number;
+    status: string;
+  }>('SELECT * FROM free_ad_standings WHERE id = ? AND owner_id = ?', [standingId, ownerId]);
+  if (!standing) throw new ApiError(404, 'Free advertisement placement not found.');
+  if (standing.status !== 'available') {
+    throw new ApiError(409, 'This complimentary placement has already been used.');
+  }
+  if (input.media) assertMediaKey(ownerId, input.media.key);
+
+  const settings = await getSmsSettings();
+  const businessName = String(input.businessName || '').trim().slice(0, 60);
+  const targetReach = Math.max(1, Number(standing.target_reach) || 100);
+  const durationDays = Math.max(1, Number(standing.duration_days) || 7);
+  const id = newId();
+  const now = isoNow();
+  const endsAt = campaignEnd(now, durationDays);
+  const estimate = estimateCampaign({
+    businessName,
+    adUrl: advertisementPublicUrl(id),
+    recipients: targetReach,
+    priceKobo: 0,
+    costPerPageKobo: settings.costPerPageKobo,
+  });
+
+  await transaction(async (tx) => {
+    // Atomically consume the standing. A retry or a second browser tab can
+    // never redeem the same purchase twice.
+    const claimed = await tx.execute({
+      sql: `UPDATE free_ad_standings
+              SET status = 'redeemed', redeemed_at = ?, replacement_advertisement_id = ?, updated_at = ?
+            WHERE id = ? AND owner_id = ? AND status = 'available'`,
+      args: [now, id, now, standing.id, ownerId],
+    });
+    if (Number(claimed.rowsAffected) !== 1) {
+      throw new ApiError(409, 'This complimentary placement has already been used.');
+    }
+    await tx.execute({
+      sql: `INSERT INTO advertisements
+        (id, owner_id, title, description, business_name, category, status, contact_phone, website_url,
+         instagram_url, facebook_url, other_social_url, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        id,
+        ownerId,
+        input.title.trim(),
+        input.message.trim(),
+        businessName,
+        input.category || 'General Products & Services',
+        input.contactPhone,
+        (input.websiteUrl || '').trim(),
+        (input.instagramUrl || '').trim(),
+        (input.facebookUrl || '').trim(),
+        (input.otherSocialUrl || '').trim(),
+        now,
+        now,
+      ],
+    });
+    if (input.media) {
+      await tx.execute({
+        sql: `INSERT INTO advertisement_media
+          (id, advertisement_id, kind, object_key, mime_type, size_bytes, sort_order, created_at)
+          VALUES (?, ?, 'image', ?, ?, ?, 0, ?)`,
+        args: [newId(), id, input.media.key, input.media.mimeType, input.media.size, now],
+      });
+    }
+    await tx.execute({
+      // The legacy order table requires a positive amount. A complimentary
+      // order stores a non-charged one-kobo bookkeeping value; the real
+      // package value and the audit link live in free_ad_standings.
+      sql: `INSERT INTO advertisement_orders
+        (id, advertisement_id, owner_id, package_code, package_name, amount_kobo,
+         currency, target_reach, duration_days, status, reference, paid_at, verified_at,
+         starts_at, ends_at, campaign_status, daily_delivery_allowance,
+         price_per_page_kobo, estimated_pages, estimated_cost_kobo, free_ad_standing_id,
+         created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, 'NGN', ?, ?, 'successful', ?, ?, ?, ?, ?, 'active', 10, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        newId(),
+        id,
+        ownerId,
+        standing.package_code,
+        standing.package_name,
+        targetReach,
+        durationDays,
+        `free_${standing.id}`,
+        now,
+        now,
+        now,
+        endsAt,
+        settings.costPerPageKobo,
+        estimate.pages,
+        estimate.estimatedCostKobo,
+        standing.id,
+        now,
+        now,
+      ],
+    });
+    await tx.execute({
+      sql: `INSERT INTO advertisement_submissions
+        (id, advertisement_id, owner_id, status, submitted_at, available_at, created_at, updated_at)
+        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
+      args: [newId(), id, ownerId, now, now, now, now],
+    });
+  });
+
+  await recordCampaignEvent({
+    advertisementId: id,
+    eventType: 'compensation_applied',
+    eventKey: `compensation:${standing.id}`,
+    metadata: {
+      originalOrderId: standing.original_order_id,
+      standingId: standing.id,
+      packageName: standing.package_name,
+      targetReach,
+    },
+    at: now,
+  }).catch(() => undefined);
+
+  return getAd(ownerId, id);
+}
+
 export async function updateAdvertisement(ownerId: string, id: string, input: AdInput): Promise<Ad> {
   const existing = await getAdRow(ownerId, id);
   if (!existing) throw new ApiError(404, 'Advertisement not found.');
@@ -372,7 +525,7 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
   // the advertisement row for every batch, so corrected copy, links and the
   // contact number are used by all subsequent deliveries.
   if (existing.archived_at || existing.status === 'archived') {
-    throw new ApiError(409, 'Archived advertisements can no longer be edited.');
+    throw new ApiError(409, 'Deleted advertisements can no longer be edited.');
   }
   const order = await getOrderByAd(id);
   const selectedPackage = input.packageCode ? getPackage(input.packageCode) : null;
@@ -388,12 +541,13 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
   const statements: { sql: string; args: Array<string | number> }[] = [
     {
       sql: `UPDATE advertisements SET
-        title = ?, description = ?, category = ?, contact_phone = ?, website_url = ?,
+        title = ?, description = ?, business_name = ?, category = ?, contact_phone = ?, website_url = ?,
         instagram_url = ?, facebook_url = ?, other_social_url = ?, updated_at = ?
         WHERE id = ? AND owner_id = ?`,
       args: [
         input.title.trim(),
         input.message.trim(),
+        String(input.businessName || existing.business_name || '').trim().slice(0, 60),
         input.category || 'General Products & Services',
         input.contactPhone,
         (input.websiteUrl || '').trim(),
@@ -444,7 +598,7 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
 export async function transitionAd(
   ownerId: string,
   id: string,
-  action: 'submit' | 'archive' | 'pause' | 'resume',
+  action: 'submit' | 'pause' | 'resume',
 ): Promise<Ad> {
   const ad = await getAdRow(ownerId, id);
   if (!ad) throw new ApiError(404, 'Advertisement not found.');
@@ -474,7 +628,7 @@ export async function transitionAd(
     await snapshotAdvertisementPricing(id).catch(() => undefined);
   } else if (action === 'pause') {
     if (ad.archived_at || ad.status === 'archived') {
-      throw new ApiError(409, 'Archived advertisements cannot be paused.');
+      throw new ApiError(409, 'Deleted advertisements cannot be paused.');
     }
     if (!['pending', 'processing', 'published'].includes(ad.submission_status || '')) {
       throw new ApiError(409, 'Only a submitted advertisement can be paused.');
@@ -496,7 +650,7 @@ export async function transitionAd(
     }).catch(() => undefined);
   } else if (action === 'resume') {
     if (ad.archived_at || ad.status === 'archived') {
-      throw new ApiError(409, 'Archived advertisements cannot be resumed.');
+      throw new ApiError(409, 'Deleted advertisements cannot be resumed.');
     }
     if (!ad.paused_at) return getAd(ownerId, id);
     await transaction(async (tx) => {
@@ -520,30 +674,6 @@ export async function transitionAd(
       metadata: { reason: 'Resumed by the advertiser.' },
       at: now,
     }).catch(() => undefined);
-  } else if (action === 'archive') {
-    if (ad.submission_status === 'processing') {
-      throw new ApiError(409, 'Distribution has started; this advertisement can no longer be archived.');
-    }
-    await transaction(async (tx) => {
-      await tx.execute({
-        // advertisements.status keeps its legacy CHECK vocabulary, so an
-        // archived advertisement is stored as 'archived' while its submission
-        // carries the 'cancelled' state shown to the customer.
-        sql: `UPDATE advertisements SET status = 'archived', archived_at = ?, paused_at = NULL,
-                updated_at = ?
-          WHERE id = ? AND owner_id = ?`,
-        args: [now, now, id, ownerId],
-      });
-      await tx.execute({
-        sql: `UPDATE advertisement_submissions SET status = 'cancelled', lease_owner = NULL,
-                lease_expires_at = NULL, completed_at = COALESCE(completed_at, ?), updated_at = ?
-          WHERE advertisement_id = ? AND status IN ('pending', 'processing')`,
-        args: [now, now, id],
-      });
-    });
-    // Cancelling an unpaid campaign releases its order, so a later restart of
-    // the flow starts from a fresh payment attempt rather than a stale one.
-    await abandonOrder(id);
   } else {
     throw new ApiError(400, 'Unknown advertisement action.');
   }
@@ -551,21 +681,61 @@ export async function transitionAd(
   return getAd(ownerId, id);
 }
 
-export async function deleteAdvertisement(ownerId: string, id: string): Promise<{ archived: boolean }> {
+export async function deleteAdvertisement(
+  ownerId: string,
+  id: string,
+): Promise<{ deleted: boolean; deactivated: boolean }> {
   const ad = await getAdRow(ownerId, id);
   if (!ad) throw new ApiError(404, 'Advertisement not found.');
-  if (ad.submission_status === 'processing') {
-    throw new ApiError(409, 'Distribution has started; this advertisement can no longer be deleted.');
-  }
+  const now = isoNow();
   const order = await getOrderByAd(id);
-  if (order) {
-    throw new ApiError(409, 'Campaigns with a payment record can be archived but not deleted, so their payment history is preserved.');
+  const hasHistory = Boolean(order) || Boolean(ad.submission_status) || Number(ad.sent_count) > 0;
+
+  // A pure draft has no payment or delivery history, so removing it is safe.
+  if (!hasHistory) {
+    await transaction(async (tx) => {
+      await tx.execute({ sql: 'DELETE FROM advertisement_media WHERE advertisement_id = ?', args: [id] });
+      await tx.execute({ sql: 'DELETE FROM reviews WHERE advertisement_id = ?', args: [id] });
+      await tx.execute({ sql: 'DELETE FROM advertisements WHERE id = ? AND owner_id = ?', args: [id, ownerId] });
+    });
+    return { deleted: true, deactivated: false };
   }
+
+  // Paid or already-processed campaigns are deactivated, never erased. The
+  // order, verified payment, delivery ledger and campaign events stay intact.
   await transaction(async (tx) => {
-    await tx.execute({ sql: 'DELETE FROM advertisement_submissions WHERE advertisement_id = ?', args: [id] });
-    await tx.execute({ sql: 'DELETE FROM advertisement_media WHERE advertisement_id = ?', args: [id] });
-    await tx.execute({ sql: 'DELETE FROM reviews WHERE advertisement_id = ?', args: [id] });
-    await tx.execute({ sql: 'DELETE FROM advertisements WHERE id = ? AND owner_id = ?', args: [id, ownerId] });
+    await tx.execute({
+      sql: `UPDATE advertisements SET status = 'archived', archived_at = ?, paused_at = NULL, updated_at = ?
+        WHERE id = ? AND owner_id = ?`,
+      args: [now, now, id, ownerId],
+    });
+    await tx.execute({
+      sql: `UPDATE advertisement_submissions SET status = 'cancelled', lease_owner = NULL,
+              lease_expires_at = NULL, completed_at = COALESCE(completed_at, ?), updated_at = ?
+        WHERE advertisement_id = ? AND status IN ('pending', 'processing')`,
+      args: [now, now, id],
+    });
+    // Queued messages that were never claimed stop immediately. Delivered and
+    // submitted records are untouched for audit.
+    await tx.execute({
+      sql: `UPDATE sms_messages SET status = 'skipped', error = 'The campaign was deleted by the advertiser.',
+              next_attempt_at = NULL, updated_at = ?
+        WHERE advertisement_id = ? AND status = 'queued'`,
+      args: [now, id],
+    });
+    await tx.execute({
+      sql: `UPDATE advertisement_orders SET campaign_status = 'cancelled', updated_at = ?
+        WHERE advertisement_id = ? AND campaign_status IN ('scheduled','active')`,
+      args: [now, id],
+    });
   });
-  return { archived: false };
+  await abandonOrder(id);
+  await recordCampaignEvent({
+    advertisementId: id,
+    eventType: 'campaign_deleted',
+    eventKey: `campaign_deleted:${now}`,
+    metadata: { reason: 'Deleted by the advertiser. Payment and delivery records were preserved.' },
+    at: now,
+  }).catch(() => undefined);
+  return { deleted: false, deactivated: true };
 }

@@ -44,7 +44,7 @@ export default function Analytics() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow="Analytics" title="SMS campaign results" subtitle="Messages, delivery reports and campaign outcomes from the SMS provider."
+      <PageHeader eyebrow="Analytics" title="Campaign results" subtitle="Messages, delivery reports and campaign outcomes across your advertisements."
         image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/cuw6rDVcs4uGwVbLyxnCmg/img_RN2fN5xiWmKLQHsR.jpg" alt="Character with magnifying glass" />}
         actions={<Tabs size="sm" selectedKey={String(range)} onSelectionChange={(key) => setRange(Number(key) as (typeof ranges)[number])}>{ranges.map((value) => <Tab key={String(value)} title={`${value} days`} />)}</Tabs>} />
       {loading && !data ? <div className="grid py-24 place-items-center"><Spinner label="Loading analytics…" /></div> : (
@@ -54,7 +54,7 @@ export default function Analytics() {
             <StatCard icon={<CheckCircle2 />} label="Delivered" value={compact(data?.totalDelivered ?? 0)} />
             <StatCard icon={<AlertTriangle />} label="Failed SMS" value={compact(data?.totalFailed ?? 0)} />
             <StatCard icon={<Clock />} label="Campaigns running" value={compact((data?.pending ?? 0) + (data?.processing ?? 0))} />
-            <StatCard icon={<MessageSquare />} label="SMS pages" value={compact(data?.totalPages ?? 0)} />
+            <StatCard icon={<MessageSquare />} label="Message pages" value={compact(data?.totalPages ?? 0)} />
             <StatCard icon={<Gauge />} label="Delivery rate" value={`${data?.deliveryRate ?? 0}%`} />
           </div>
           <div className="grid gap-4 lg:grid-cols-3">
