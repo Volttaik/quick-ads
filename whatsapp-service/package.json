@@ -1,18 +1,19 @@
 {
   "name": "quick-ads-whatsapp-service",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Independent Baileys WhatsApp Ad Service for Quick Ads",
+  "description": "Centrally operated WhatsApp distribution service for Quick Ads",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js",
-    "check": "node --check index.js && node --check src/connection/manager.js && node --check src/campaigns/runner.js"
+    "check": "node --check index.js && node --check src/config.js && node --check src/api/client.js && node --check src/connection/manager.js && node --check src/distribution/sender.js && node --check src/submissions/processor.js && node --check src/owner/server.js && node --check src/owner/ui.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "7.0.0-rc14",
-    "pino": "10.4.0"
+    "pino": "10.4.0",
+    "qrcode": "1.5.4"
   },
   "engines": {
     "node": ">=20"

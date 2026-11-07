@@ -68,23 +68,39 @@ export class MainAppClient {
     throw lastError instanceof Error ? lastError : new Error('Main application request failed.');
   }
 
-  getCampaign(campaignId) {
-    return this.request(`/api/internal/campaigns/${encodeURIComponent(campaignId)}`);
-  }
-
-  reportEvent(input) {
-    return this.request('/api/internal/distribution', { method: 'POST', body: input, retries: 4 });
-  }
-
-  reportGroup(groupId, input) {
-    return this.request(`/api/internal/groups/${encodeURIComponent(groupId)}`, {
-      method: 'PATCH',
-      body: input,
-      retries: 3,
+  claimSubmission(workerId) {
+    return this.request('/api/internal/submissions/claim', {
+      method: 'POST',
+      body: { workerId },
+      retries: 1,
     });
   }
 
-  runnableCampaigns() {
-    return this.request('/api/internal/campaigns/runnable', { retries: 2 });
+  heartbeat(submissionId, workerId) {
+    return this.request(`/api/internal/submissions/${encodeURIComponent(submissionId)}/heartbeat`, {
+      method: 'POST',
+      body: { workerId },
+      timeoutMs: 10_000,
+    });
+  }
+
+  reportResult(submissionId, input) {
+    return this.request(`/api/internal/submissions/${encodeURIComponent(submissionId)}/result`, {
+      method: 'POST',
+      body: input,
+      retries: 4,
+    });
+  }
+
+  queueStats() {
+    return this.request('/api/internal/submissions/stats', { retries: 1, timeoutMs: 10_000 });
+  }
+
+  requeue(submissionId) {
+    return this.request(`/api/internal/submissions/${encodeURIComponent(submissionId)}/requeue`, {
+      method: 'POST',
+      body: {},
+      retries: 1,
+    });
   }
 }

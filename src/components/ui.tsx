@@ -4,7 +4,7 @@ import { Card, CardBody, CardHeader, Chip } from '@heroui/react';
 import { Star, Play, Eye, MousePointerClick } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { cn } from '@/lib/utils';
-import type { Ad, AdStatus } from '@/lib/types';
+import type { Ad, AdStatus, SubmissionStatus } from '@/lib/types';
 import { compact, naira } from '@/lib/store';
 
 export function PageHeader({ eyebrow, title, subtitle, image, actions }: { eyebrow?: string; title: string; subtitle?: string; image?: ReactNode; actions?: ReactNode }) {
@@ -33,10 +33,11 @@ export function StatCard({ icon, label, value, delta }: { icon: ReactNode; label
   );
 }
 
-const statusColor: Record<AdStatus, 'success' | 'warning' | 'primary' | 'default' | 'danger'> = {
+const statusColor: Record<AdStatus | SubmissionStatus, 'success' | 'warning' | 'primary' | 'default' | 'danger'> = {
   active: 'success', paused: 'warning', pending: 'primary', draft: 'default', ended: 'danger', archived: 'default',
+  processing: 'warning', published: 'success', failed: 'danger', cancelled: 'default',
 };
-export function StatusChip({ status }: { status: AdStatus }) {
+export function StatusChip({ status }: { status: AdStatus | SubmissionStatus }) {
   return <Chip size="sm" variant="flat" color={statusColor[status]} className="capitalize">{status}</Chip>;
 }
 
@@ -63,7 +64,7 @@ export function AdCard({ ad }: { ad: Ad }) {
       <Card as={Link} href={`/app/ads/${ad.id}`} shadow="none" className="block border border-default-200 transition-shadow hover:shadow-medium">
         <Thumb ad={ad} className="aspect-[4/3]" />
         <CardBody className="gap-1 p-4">
-          <div className="flex items-center justify-between"><span className="text-xs text-default-500">{ad.category}</span><StatusChip status={ad.status} /></div>
+          <div className="flex items-center justify-between"><span className="text-xs text-default-500">{ad.category}</span><StatusChip status={ad.submissionStatus} /></div>
           <p className="truncate font-medium">{ad.title}</p>
           <p className="text-sm font-semibold">{naira(ad.price)}</p>
           <div className="mt-2 flex gap-4 text-xs text-default-500">

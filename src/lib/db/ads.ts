@@ -1,41 +1,40 @@
 import 'server-only';
 
 import { ApiError } from '@/lib/api';
-import { all, batch, isoNow, newId, one, run, transaction } from '@/lib/db/client';
-import type { Ad, AdInput, AdStatus } from '@/lib/types';
+import { all, batch, isoNow, newId, one, transaction } from '@/lib/db/client';
+import type { Ad, AdInput, SubmissionSummary } from '@/lib/types';
 import { publicMediaUrl } from '@/lib/storage/r2';
+import { parseSummary, submissionInsertStatement } from '@/lib/db/submissions';
 
 export type AdRow = {
   id: string;
   owner_id: string;
   title: string;
   description: string;
-  category: string;
-  price: number;
-  status: AdStatus;
-  cta: string;
-  budget: number;
-  spent: number;
-  audience: string;
-  advertiser_name: string;
+  status: string;
   contact_phone: string;
-  whatsapp_number: string;
   website_url: string;
-  group_invite_url: string;
-  views: number;
-  clicks: number;
-  shares: number;
-  rating: number;
+  instagram_url: string;
+  facebook_url: string;
+  other_social_url: string;
   created_at: string;
   updated_at: string;
   published_at: string | null;
-  ends_at: string | null;
   archived_at: string | null;
   media_key?: string | null;
   media_type?: 'image' | 'video' | null;
   mime_type?: string | null;
-  group_count?: number;
-  average_rating?: number | null;
+  submission_status?: string | null;
+  submitted_at?: string | null;
+  processing_started_at?: string | null;
+  completed_at?: string | null;
+  submission_error?: string | null;
+  distribution_summary?: string | null;
+  sent_count?: number | null;
+  delivered_count?: number | null;
+  read_count?: number | null;
+  status_views?: number | null;
+  reached_count?: number | null;
 };
 
 const AD_SELECT = `
@@ -43,69 +42,93 @@ const AD_SELECT = `
     m.object_key AS media_key,
     m.kind AS media_type,
     m.mime_type AS mime_type,
-    (SELECT AVG(r.rating) FROM reviews r WHERE r.advertisement_id = a.id) AS average_rating,
-    (SELECT COUNT(DISTINCT cd.group_id)
-       FROM campaigns c JOIN campaign_destinations cd ON cd.campaign_id = c.id
-      WHERE c.advertisement_id = a.id AND cd.group_id IS NOT NULL
-        AND cd.status IN ('sent', 'delivered')) AS group_count
+    s.status AS submission_status,
+    s.submitted_at AS submitted_at,
+    s.processing_started_at AS processing_started_at,
+    s.completed_at AS completed_at,
+    s.last_error AS submission_error,
+    s.distribution_summary AS distribution_summary,
+    (SELECT COUNT(*) FROM advertisement_distributions d
+      WHERE d.advertisement_id = a.id AND d.status IN ('sent', 'delivered', 'read')) AS sent_count,
+    (SELECT COUNT(*) FROM advertisement_distributions d
+      WHERE d.advertisement_id = a.id AND d.status IN ('delivered', 'read')) AS delivered_count,
+    (SELECT COUNT(*) FROM advertisement_distributions d
+      WHERE d.advertisement_id = a.id AND d.read_at IS NOT NULL) AS read_count,
+    (SELECT COUNT(*) FROM advertisement_distributions d
+      WHERE d.advertisement_id = a.id AND d.viewed_at IS NOT NULL) AS status_views,
+    (SELECT COUNT(DISTINCT d.destination_address) FROM advertisement_distributions d
+      WHERE d.advertisement_id = a.id AND d.destination_type = 'recipient'
+        AND d.status IN ('sent', 'delivered', 'read')) AS reached_count
   FROM advertisements a
+  LEFT JOIN advertisement_submissions s ON s.advertisement_id = a.id
   LEFT JOIN advertisement_media m ON m.id = (
     SELECT id FROM advertisement_media
     WHERE advertisement_id = a.id ORDER BY sort_order ASC LIMIT 1
   )
 `;
 
-export function serializeAd(row: AdRow): Ad {
-  let audience: string[] = [];
-  try {
-    const parsed = JSON.parse(row.audience);
-    if (Array.isArray(parsed)) audience = parsed.filter((value): value is string => typeof value === 'string');
-  } catch {
-    audience = [];
-  }
+const LEGITIMATE_STATUSES = new Set([
+  'draft',
+  'pending',
+  'processing',
+  'published',
+  'failed',
+  'cancelled',
+  'archived',
+]);
 
-  const mediaType = row.media_type || 'image';
+function normalizeAdStatus(value: unknown): AdStatus {
+  if (value === 'active' || value === 'paused' || value === 'ended') {
+    return 'published';
+  }
+  if (typeof value === 'string' && LEGITIMATE_STATUSES.has(value)) {
+    return value as AdStatus;
+  }
+  return 'draft';
+}
+
+export function serializeAd(row: AdRow): Ad {
+  const submissionStatus = row.submission_status
+    ? normalizeAdStatus(row.submission_status)
+    : row.status === 'archived'
+      ? 'cancelled'
+      : normalizeAdStatus(row.status);
+
+  const mediaType = (row.media_type || 'image') as 'image' | 'video';
   const mediaUrl = row.media_key ? publicMediaUrl(row.media_key) : '';
+
   return {
     id: row.id,
     title: row.title,
-    description: row.description,
-    category: row.category,
-    price: Number(row.price) || 0,
-    status: row.status,
+    message: row.description,
+    status: submissionStatus === 'draft' ? 'draft' : submissionStatus,
     thumbnail: mediaUrl || '/ad-placeholder.svg',
     mediaType,
     mediaUrl,
     mediaKey: row.media_key || undefined,
-    views: Number(row.views) || 0,
-    clicks: Number(row.clicks) || 0,
-    shares: Number(row.shares) || 0,
-    groups: Number(row.group_count) || 0,
-    budget: Number(row.budget) || 0,
-    spent: Number(row.spent) || 0,
+    submissionStatus,
+    submittedAt: row.submitted_at || null,
+    processingStartedAt: row.processing_started_at || null,
+    completedAt: row.completed_at || null,
+    submissionError: row.submission_error || '',
+    distribution: parseSummary(row.distribution_summary) as SubmissionSummary,
+    contactPhone: row.contact_phone || '',
+    websiteUrl: row.website_url || '',
+    instagramUrl: row.instagram_url || '',
+    facebookUrl: row.facebook_url || '',
+    otherSocialUrl: row.other_social_url || '',
+    sentCount: Number(row.sent_count) || 0,
+    deliveredCount: Number(row.delivered_count) || 0,
+    readCount: Number(row.read_count) || 0,
+    statusViews: Number(row.status_views) || 0,
+    reachedCount: Number(row.reached_count) || 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    endsAt: row.ends_at || '',
-    rating: Number(row.average_rating ?? row.rating) || 0,
-    audience,
-    cta: row.cta,
-    advertiserName: row.advertiser_name,
-    contactPhone: row.contact_phone,
-    whatsapp: row.whatsapp_number,
-    websiteUrl: row.website_url,
-    groupInviteUrl: row.group_invite_url,
   };
 }
 
 export async function listAds(ownerId: string) {
   const result = await all<AdRow>(`${AD_SELECT} WHERE a.owner_id = ? ORDER BY a.created_at DESC`, [ownerId]);
-  return result.map(serializeAd);
-}
-
-export async function listPublicAds() {
-  const result = await all<AdRow>(
-    `${AD_SELECT} WHERE a.status = 'active' ORDER BY a.views DESC, a.created_at DESC LIMIT 100`,
-  );
   return result.map(serializeAd);
 }
 
@@ -119,97 +142,81 @@ export async function getAd(ownerId: string, id: string) {
   return serializeAd(row);
 }
 
-export async function getAnyAdRow(id: string) {
-  return one<AdRow>(`${AD_SELECT} WHERE a.id = ?`, [id]);
-}
-
 function assertMediaKey(ownerId: string, key: string) {
   if (!key.startsWith(`ads/${ownerId}/`) || key.includes('..') || key.length > 400) {
-    throw new ApiError(422, 'The uploaded media does not belong to this account.');
+    throw new ApiError(422, 'The uploaded image does not belong to this account.');
   }
 }
 
-function endDate(input?: string) {
-  if (!input) return new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-  const parsed = new Date(input);
-  if (Number.isNaN(parsed.getTime())) throw new ApiError(422, 'Enter a valid end date.');
-  return parsed.toISOString();
-}
+export async function createAdvertisement(ownerId: string, input: AdInput): Promise<Ad> {
+  if (!input.media) throw new ApiError(422, 'Upload an advertisement image before submitting.');
+  assertMediaKey(ownerId, input.media.key);
 
-export async function createAdvertisement(ownerId: string, input: AdInput) {
-  if (input.media) assertMediaKey(ownerId, input.media.key);
   const id = newId();
   const now = isoNow();
-  const status = input.status === 'draft' ? 'draft' : 'pending';
-  const statements = [
+
+  await batch([
     {
       sql: `INSERT INTO advertisements
-        (id, owner_id, title, description, category, price, status, cta, budget, audience,
-         advertiser_name, contact_phone, whatsapp_number, website_url, group_invite_url,
-         created_at, updated_at, ends_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, owner_id, title, description, status, contact_phone, website_url,
+         instagram_url, facebook_url, other_social_url, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         ownerId,
         input.title.trim(),
-        input.description.trim(),
-        input.category,
-        Math.round(input.price),
-        status,
-        input.cta,
-        Math.round(input.budget),
-        JSON.stringify(input.audience),
-        (input.advertiserName || '').trim(),
-        (input.contactPhone || '').trim(),
-        (input.whatsapp || '').trim(),
+        input.message.trim(),
+        input.contactPhone,
         (input.websiteUrl || '').trim(),
-        (input.groupInviteUrl || '').trim(),
+        (input.instagramUrl || '').trim(),
+        (input.facebookUrl || '').trim(),
+        (input.otherSocialUrl || '').trim(),
         now,
         now,
-        endDate(input.endsAt),
       ],
     },
-  ];
-  if (input.media) {
-    statements.push({
+    {
       sql: `INSERT INTO advertisement_media
         (id, advertisement_id, kind, object_key, mime_type, size_bytes, sort_order, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
-      args: [newId(), id, input.media.type, input.media.key, input.media.mimeType, input.media.size, now],
-    });
-  }
-  await batch(statements);
+        VALUES (?, ?, 'image', ?, ?, ?, 0, ?)`,
+      args: [newId(), id, input.media.key, input.media.mimeType, input.media.size, now],
+    },
+    submissionInsertStatement(id, ownerId, now),
+  ]);
+
   return getAd(ownerId, id);
 }
 
-export async function updateAdvertisement(ownerId: string, id: string, input: AdInput) {
+export async function updateAdvertisement(ownerId: string, id: string, input: AdInput): Promise<Ad> {
   const existing = await getAdRow(ownerId, id);
   if (!existing) throw new ApiError(404, 'Advertisement not found.');
-  if (existing.status === 'archived') throw new ApiError(409, 'Archived advertisements cannot be edited.');
+  if (existing.submission_status === 'processing') {
+    throw new ApiError(409, 'Distribution has started; this advertisement can no longer be edited.');
+  }
+  if (existing.submission_status === 'published') {
+    throw new ApiError(409, 'Published advertisements cannot be edited.');
+  }
+  if (existing.submission_status === 'failed' || existing.submission_status === 'cancelled') {
+    throw new ApiError(409, 'This advertisement can no longer be edited.');
+  }
+  if (!existing.media_key && !input.media) throw new ApiError(422, 'Upload an advertisement image before saving.');
   if (input.media) assertMediaKey(ownerId, input.media.key);
 
   const now = isoNow();
   const statements = [
     {
       sql: `UPDATE advertisements SET
-        title = ?, description = ?, category = ?, price = ?, cta = ?, budget = ?, audience = ?,
-        advertiser_name = ?, contact_phone = ?, whatsapp_number = ?, website_url = ?,
-        group_invite_url = ?, ends_at = ?, updated_at = ?
+        title = ?, description = ?, contact_phone = ?, website_url = ?,
+        instagram_url = ?, facebook_url = ?, other_social_url = ?, updated_at = ?
         WHERE id = ? AND owner_id = ?`,
       args: [
         input.title.trim(),
-        input.description.trim(),
-        input.category,
-        Math.round(input.price),
-        input.cta,
-        Math.round(input.budget),
-        JSON.stringify(input.audience),
-        (input.advertiserName || '').trim(),
-        (input.contactPhone || '').trim(),
-        (input.whatsapp || '').trim(),
+        input.message.trim(),
+        input.contactPhone,
         (input.websiteUrl || '').trim(),
-        (input.groupInviteUrl || '').trim(),
-        endDate(input.endsAt),
+        (input.instagramUrl || '').trim(),
+        (input.facebookUrl || '').trim(),
+        (input.otherSocialUrl || '').trim(),
         now,
         id,
         ownerId,
@@ -222,8 +229,8 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
       {
         sql: `INSERT INTO advertisement_media
           (id, advertisement_id, kind, object_key, mime_type, size_bytes, sort_order, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
-        args: [newId(), id, input.media.type, input.media.key, input.media.mimeType, input.media.size, now],
+          VALUES (?, ?, 'image', ?, ?, ?, 0, ?)`,
+        args: [newId(), id, input.media.key, input.media.mimeType, input.media.size, now],
       },
     );
   }
@@ -231,70 +238,59 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
   return getAd(ownerId, id);
 }
 
-export async function transitionAd(ownerId: string, id: string, action: string) {
+export async function transitionAd(ownerId: string, id: string, action: 'submit' | 'archive'): Promise<Ad> {
   const ad = await getAdRow(ownerId, id);
   if (!ad) throw new ApiError(404, 'Advertisement not found.');
   const now = isoNow();
 
   if (action === 'submit') {
-    if (ad.status !== 'draft') throw new ApiError(409, 'Only drafts can be submitted for review.');
-    await run("UPDATE advertisements SET status = 'pending', updated_at = ? WHERE id = ? AND owner_id = ?", [now, id, ownerId]);
-  } else if (action === 'publish') {
-    if (!ad.media_key) throw new ApiError(422, 'Upload an image or video before publishing.');
-    if (!['draft', 'pending', 'paused'].includes(ad.status)) {
-      throw new ApiError(409, 'This advertisement cannot be published from its current state.');
+    if (ad.submission_status !== 'draft' && ad.submission_status !== null) {
+      throw new ApiError(409, 'Only advertisements that have not been submitted yet can be submitted.');
     }
-    await run(
-      `UPDATE advertisements SET status = 'active', published_at = COALESCE(published_at, ?),
-       archived_at = NULL, updated_at = ? WHERE id = ? AND owner_id = ?`,
-      [now, now, id, ownerId],
-    );
-  } else if (action === 'pause') {
-    if (ad.status !== 'active') throw new ApiError(409, 'Only an active advertisement can be paused.');
-    await run("UPDATE advertisements SET status = 'paused', updated_at = ? WHERE id = ? AND owner_id = ?", [now, id, ownerId]);
-  } else if (action === 'resume') {
-    if (ad.status !== 'paused') throw new ApiError(409, 'Only a paused advertisement can be resumed.');
-    await run("UPDATE advertisements SET status = 'active', updated_at = ? WHERE id = ? AND owner_id = ?", [now, id, ownerId]);
+    if (!ad.media_key) throw new ApiError(422, 'Upload an advertisement image before submitting.');
+    await transaction(async (tx) => {
+      await tx.execute({
+        sql: `UPDATE advertisements SET status = 'pending', updated_at = ?
+          WHERE id = ? AND owner_id = ?`,
+        args: [now, id, ownerId],
+      });
+      await tx.execute(submissionInsertStatement(id, ownerId, now));
+    });
   } else if (action === 'archive') {
-    const live = await one<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM campaigns WHERE advertisement_id = ? AND status IN ('queued', 'running', 'paused')",
-      [id],
-    );
-    if (Number(live?.n) > 0) throw new ApiError(409, 'Pause or cancel active campaigns before archiving this advertisement.');
-    await run(
-      "UPDATE advertisements SET status = 'archived', archived_at = ?, updated_at = ? WHERE id = ? AND owner_id = ?",
-      [now, now, id, ownerId],
-    );
+    if (ad.submission_status === 'processing') {
+      throw new ApiError(409, 'Distribution has started; this advertisement can no longer be archived.');
+    }
+    await transaction(async (tx) => {
+      await tx.execute({
+        sql: `UPDATE advertisements SET status = 'cancelled', archived_at = ?, updated_at = ?
+          WHERE id = ? AND owner_id = ?`,
+        args: [now, now, id, ownerId],
+      });
+      await tx.execute({
+        sql: `UPDATE advertisement_submissions SET status = 'cancelled', lease_owner = NULL,
+                lease_expires_at = NULL, completed_at = COALESCE(completed_at, ?), updated_at = ?
+          WHERE advertisement_id = ? AND status IN ('pending', 'processing')`,
+        args: [now, now, id],
+      });
+    });
   } else {
     throw new ApiError(400, 'Unknown advertisement action.');
   }
+
   return getAd(ownerId, id);
 }
 
-export async function deleteAdvertisement(ownerId: string, id: string) {
+export async function deleteAdvertisement(ownerId: string, id: string): Promise<{ archived: boolean }> {
   const ad = await getAdRow(ownerId, id);
   if (!ad) throw new ApiError(404, 'Advertisement not found.');
-  const live = await one<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM campaigns WHERE advertisement_id = ? AND status IN ('queued', 'running', 'paused')",
-    [id],
-  );
-  if (Number(live?.n) > 0) throw new ApiError(409, 'Pause or cancel active campaigns before deleting this advertisement.');
-  const campaigns = await one<{ n: number }>('SELECT COUNT(*) AS n FROM campaigns WHERE advertisement_id = ?', [id]);
-  if (Number(campaigns?.n) > 0) {
-    await run(
-      "UPDATE advertisements SET status = 'archived', archived_at = ?, updated_at = ? WHERE id = ? AND owner_id = ?",
-      [isoNow(), isoNow(), id, ownerId],
-    );
-    return { archived: true };
+  if (ad.submission_status === 'processing') {
+    throw new ApiError(409, 'Distribution has started; this advertisement can no longer be deleted.');
   }
   await transaction(async (tx) => {
+    await tx.execute({ sql: 'DELETE FROM advertisement_submissions WHERE advertisement_id = ?', args: [id] });
     await tx.execute({ sql: 'DELETE FROM advertisement_media WHERE advertisement_id = ?', args: [id] });
     await tx.execute({ sql: 'DELETE FROM reviews WHERE advertisement_id = ?', args: [id] });
     await tx.execute({ sql: 'DELETE FROM advertisements WHERE id = ? AND owner_id = ?', args: [id, ownerId] });
   });
   return { archived: false };
-}
-
-export async function advertisementForService(id: string) {
-  return one<AdRow>(`${AD_SELECT} WHERE a.id = ?`, [id]);
 }

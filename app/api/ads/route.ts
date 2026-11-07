@@ -2,7 +2,7 @@ import { type NextRequest } from 'next/server';
 import { ApiError, assertSameOrigin, errorResponse, json, parseBody } from '@/lib/api';
 import { getSessionUser } from '@/lib/auth/session';
 import { createAdvertisement, listAds, listPublicAds } from '@/lib/db/ads';
-import { adInputSchema as schema } from '@/lib/validation/ads';
+import { adInputSchema } from '@/lib/validation/ads';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,17 +23,11 @@ export async function POST(request: NextRequest) {
     assertSameOrigin(request);
     const user = await getSessionUser();
     if (!user) throw new ApiError(401, 'Sign in to create an advertisement.');
-    const input = await parseBody(request, schema);
-    if (input.groupInviteUrl) {
-      const host = new URL(input.groupInviteUrl).hostname;
-      if (host !== 'chat.whatsapp.com') throw new ApiError(422, 'Use a chat.whatsapp.com group invitation link.');
-    }
-    const ad = await createAdvertisement(user.id, {
-      ...input,
-      advertiserName: input.advertiserName || user.business || user.name,
-      contactPhone: input.contactPhone || user.phone,
-      whatsapp: input.whatsapp || user.whatsapp,
-    });
+    const input = await parseBody(request, adInputSchema);
+    if (!input.media) throw new ApiError(422, 'Upload an advertisement image before submitting.');
+    if (!input.contactPhone) throw new ApiError(422, 'Enter the phone number interested customers should use.');
+
+    const ad = await createAdvertisement(user.id, input);
     return json({ ad }, 201);
   } catch (error) {
     return errorResponse(error);

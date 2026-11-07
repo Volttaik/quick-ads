@@ -7,11 +7,11 @@ import { PageHeader, Panel } from '@/components/ui';
 
 const supportEmail = process.env.NEXT_PUBLIC_SUPPORT_EMAIL || 'support@quickads.app';
 const faqs = [
-  ['How does the WhatsApp Ad Service share my ad?', 'After an ad is published, you create a campaign for consented recipients and approved groups. The independent Ad Service sends the approved content from the connected WhatsApp account. Group membership is never treated as individual consent for private messages.'],
-  ['What happens during review?', 'New ads are saved as pending until you publish them. Publishing requires uploaded media and an approved campaign. Always follow WhatsApp’s messaging and commerce policies.'],
+  ['How does Quick Ads share my advertisement?', 'You submit an advertisement through the website. The centrally operated Quick Ads WhatsApp service reviews the queue and distributes approved submissions from the platform owner’s connected WhatsApp account. You never connect a phone or choose recipients.'],
+  ['What happens after I submit?', 'Your submission is saved as pending. The WhatsApp service claims it, distributes it to the platform’s authorized audience, and records the result. The status on your advertisement updates when distribution finishes or a retry is scheduled.'],
   ['What makes a good ad?', 'Short vertical videos, a clear price, accurate claims and a WhatsApp contact that answers quickly.'],
-  ['How is delivery tracked?', 'Each destination has its own pending, processing, sent, delivered, failed or skipped state. Delivered is only recorded when a WhatsApp delivery receipt arrives; a successful send is not treated as delivered.'],
-  ['Can I pause or cancel a campaign?', 'Yes. Campaigns can be paused, resumed or cancelled from the ad detail page. Already delivered messages cannot be recalled.'],
+  ['How is distribution tracked?', 'Your submission moves through pending, processing, published or failed. The detail page lists each destination result reported by the WhatsApp service. A temporary WhatsApp disconnection requeues the submission instead of deleting it.'],
+  ['Can I edit or remove a submission?', 'You can edit an advertisement before it is published, archive it, or delete it together with its submission record. Already delivered messages cannot be recalled.'],
   ['How am I charged?', 'Budgets are configured per advertisement. Card payments and wallet top-ups are not enabled in this deployment, so no charge is collected automatically.'],
 ];
 const supportHref = `mailto:${supportEmail}?subject=${encodeURIComponent('Quick Ads support')}`;

@@ -75,7 +75,7 @@ export async function sendWelcomeEmail(user: { id: string; email: string; name: 
     subject: 'Welcome to Quick Ads',
     html: shell(
       `Welcome, ${user.name.split(' ')[0]}`,
-      'Your account is ready. Create an advertisement, upload its media, and choose approved recipients or groups to receive it.',
+      'Your account is ready. Create an advertisement and submit it. Quick Ads reviews approved submissions and distributes them through its centrally operated WhatsApp service.',
       { label: 'Open Quick Ads', href: `${process.env.APP_URL || 'http://localhost:3000'}/app` },
     ),
   });
@@ -96,16 +96,3 @@ export async function sendPasswordResetEmail(user: { id: string; email: string }
   });
 }
 
-export async function sendCampaignEmail(userId: string, email: string, campaignId: string, status: string) {
-  return sendEmail({
-    userId,
-    to: email,
-    type: `campaign_${status}`,
-    subject: `Campaign ${campaignId.slice(0, 8)} is ${status}`,
-    html: shell(
-      `Campaign ${status}`,
-      `Your distribution campaign has been marked ${status} by the Ad Service. Open the dashboard for destination-level results.`,
-      { label: 'View campaign', href: `${process.env.APP_URL || 'http://localhost:3000'}/app/ad-service` },
-    ),
-  });
-}

@@ -1,44 +1,74 @@
 # Quick Ads
 
-Advertisement management and distribution for small businesses. Users create
-advertisements with images or video, choose consented WhatsApp recipients and
-approved groups, and monitor distribution from the dashboard. The independent
-WhatsApp Ad Service performs the actual sending through Baileys.
+Quick Ads is an **advertisement submission platform**. Advertisers create and
+submit advertisements on the website. A centrally operated WhatsApp service,
+deployed separately, claims approved submissions from the database queue and
+distributes them through the platform owner's connected WhatsApp account.
+
+Advertisers never connect a WhatsApp phone, scan a QR code, request a pairing
+code, choose recipients, manage groups or start campaigns.
 
 ## Architecture
 
 ```
-Browser
-  └── Next.js app (App Router, Vercel)
-        ├── Turso Cloud (users, ads, campaigns, recipients, groups, logs)
-        ├── Cloudflare R2 (advertisement media, avatars)
-        ├── Resend (transactional email)
-        └── HMAC-signed internal API
-              └── WhatsApp Ad Service (Node.js + Baileys, Railway)
-                    ├── QR or phone-pairing linked-device session
-                    ├── queue, retries, rate limiting, delivery receipts
-                    └── WhatsApp recipients, groups and Status
+Advertiser browser
+  └── Next.js application (App Router, Vercel)
+        ├── accounts, advertisement submission form, submission status
+        ├── Turso Cloud (users, advertisements, advertisement_submissions, media)
+        ├── Cloudflare R2 (advertisement media)
+        └── HMAC-signed internal API for the bot
+
+Platform owner
+  └── WhatsApp service (Node.js + Baileys, Railway)
+        ├── owner-only web console at the service URL
+        ├── QR / phone-pairing connection and persistent session
+        ├── submission polling, atomic claim, lease heartbeat
+        ├── media download from signed R2 URLs
+        └── distribution + result reporting to the main application
 ```
 
-- `quick-ads/` — Next.js application, API routes and dashboard.
-- `quick-ads/whatsapp-service/` — standalone service. It never writes to the
-  database directly; all reads and writes go through signed internal endpoints.
-- `quick-ads/db/migrations/` — versioned SQL migrations, applied by
-  `src/lib/db/client.ts` on first use and by `npm run db:migrate` in CI/deploys.
+- `quick-ads/` — customer website and backend.
+- `quick-ads/whatsapp-service/` — independent bot and owner console. It never
+  writes to Turso directly; all reads and writes use signed internal endpoints.
+- `quick-ads/db/migrations/` — versioned SQL applied automatically on first
+  use and by `npm run db:migrate`.
 
-### Security model
+### Submission lifecycle
 
-- Passwords use bcrypt (cost 12). Sessions are random 32-byte tokens; only their
-  SHA-256 hash is stored and the raw token lives in an httpOnly cookie.
-- Every dashboard API checks the session and scopes queries by `owner_id`.
+```
+draft ──submit──> pending ──claim──> processing ──result──> published
+                     ^                    │
+                     └──── retry ─────────┴──> failed (attempts exhausted)
+archive ──────────────────────────────────────> cancelled
+```
+
+- The browser only writes advertisements and their media to the website backend.
+- A submission row is created in the same write as the advertisement.
+- The bot claims one row atomically with a 15-minute lease, renews it while
+  working, and reports per-destination results.
+- A failed attempt is requeued with exponential backoff while
+  `attempts < max_attempts` (default 3). Exhausted submissions become `failed`
+  and can be retried from the owner console.
+- Expired leases are recovered automatically: the submission returns to
+  `pending`, or becomes `failed` if no attempts remain.
+- Only the bot result endpoint marks an advertisement `published`; submitting
+  never does.
+
+## Security model
+
+- Passwords use bcrypt; sessions are random tokens stored as SHA-256 hashes in
+  httpOnly cookies. Every dashboard query is scoped by `owner_id`.
 - `/app/*` is protected server-side in `app/app/layout.tsx`.
-- Internal endpoints require an HMAC-SHA256 signature over
-  `timestamp.method.path.body` with a 5-minute clock window.
-- R2 uploads use short-lived presigned PUT URLs with content-type and size
-  validation. Media keys are namespaced per user.
-- Campaign creation only accepts opted-in recipients and joined, approved
-  groups that permit promotions. Distribution never treats group membership as
-  private-message consent.
+- Internal bot routes require an HMAC-SHA256 signature over
+  `timestamp.METHOD.path.rawBody` with a 5-minute clock window.
+- The owner console lives in the Railway service, not the customer app, and is
+  protected by `OWNER_PASSWORD` with a signed httpOnly session cookie. The
+  console can be disabled entirely by leaving `OWNER_PASSWORD` unset.
+- R2 uploads use short-lived presigned PUT URLs with type and size validation.
+  The bot receives a public or presigned download URL from the website; it never
+  assumes a private object is public.
+- The bot distributes only to destinations configured by the platform owner.
+  Group membership is never harvested for private advertising.
 
 ## Local development
 
@@ -51,30 +81,27 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Without `TURSO_DATABASE_URL`, development uses a local SQLite file at
-`.data/quick-ads.db` and applies migrations automatically. With Turso
-configured, run migrations explicitly when deploying:
+Without `TURSO_DATABASE_URL`, local development uses `.data/quick-ads.db` and
+applies migrations automatically. With Turso configured, run migrations
+explicitly when deploying:
 
 ```bash
 npm run db:migrate
 ```
 
-The WhatsApp Ad Service needs its own process and environment:
+Run the bot separately:
 
 ```bash
 cd quick-ads/whatsapp-service
 npm install
 cp .env.example .env
-# set QUICK_ADS_API_URL and the same WHATSAPP_SERVICE_SECRET
+# set QUICK_ADS_API_URL, WHATSAPP_SERVICE_SECRET, OWNER_PASSWORD and destinations
 npm start
 ```
 
-Set `WHATSAPP_SERVICE_URL` and `WHATSAPP_SERVICE_SECRET` in the main app too.
-Then sign in as the operator and open **`/app/operator`** (never linked from
-the customer dashboard). Scan the QR code from WhatsApp → Linked devices, or
-request a pairing code and enter it under **Link with phone number**. The
-credentials stay on the Railway volume; the console only shows the QR or
-pairing code to an allowlisted operator.
+Then open `http://localhost:3001`, sign in with `OWNER_PASSWORD`, and connect
+the Quick Ads WhatsApp account (QR or pairing code). The advertiser website does
+not expose this page.
 
 ## Environment variables
 
@@ -82,77 +109,69 @@ Main application — see [`.env.example`](./.env.example):
 
 | Variable | Purpose |
 | --- | --- |
-| `APP_URL` | Public app URL used in emails and links |
+| `APP_URL` | Public website URL used in emails and links |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Turso database |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | R2 storage |
-| `R2_PUBLIC_URL` | Optional public media domain |
+| `R2_PUBLIC_URL` | Optional public media domain; otherwise download URLs are signed |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Transactional email |
 | `NEXT_PUBLIC_SUPPORT_EMAIL` | Support address on the Help page |
-| `QUICK_ADS_OPERATOR_EMAILS` | Comma-separated operator accounts for `/app/operator` |
-| `WHATSAPP_SERVICE_URL` | Railway service base URL |
-| `WHATSAPP_SERVICE_SECRET` | Shared HMAC secret (24+ chars) |
+| `WHATSAPP_SERVICE_SECRET` | Shared HMAC secret for internal routes (24+ chars) |
 
 WhatsApp service — see [`whatsapp-service/.env.example`](./whatsapp-service/.env.example):
 
 | Variable | Purpose |
 | --- | --- |
-| `QUICK_ADS_API_URL` | Next.js app base URL |
-| `WHATSAPP_SERVICE_SECRET` | Shared HMAC secret |
-| `WHATSAPP_DATA_DIR` | Persistent directory for session and outbound index |
-| `PORT`, `LOG_LEVEL`, `BAILEYS_LOG_LEVEL` | Runtime and logging |
-| `CAMPAIGN_CONCURRENCY`, `CAMPAIGN_MAX_RETRIES`, `MESSAGE_DELAY_MS`, `RECOVERY_POLL_MS` | Distribution engine |
+| `QUICK_ADS_API_URL` | Website base URL, including `https://` |
+| `WHATSAPP_SERVICE_SECRET` | Same HMAC secret as the website |
+| `OWNER_PASSWORD` | Console password, 12+ characters; console disabled when unset |
+| `PUBLIC_URL` | Optional public service URL for secure cookies |
+| `OWNER_SESSION_SECRET` | Optional separate session signing secret |
+| `WHATSAPP_DATA_DIR` | Persistent volume for the linked-device session |
+| `DISTRIBUTION_RECIPIENTS` | Comma-separated E.164 numbers or WhatsApp JIDs |
+| `DISTRIBUTION_GROUPS` | Comma-separated group JIDs (`...@g.us`) |
+| `PUBLISH_STATUS` | Also publish to WhatsApp Status (default `true`) |
+| `POLL_INTERVAL_MS` | Queue polling interval (default 15000) |
+| `SUBMISSION_MAX_RETRIES`, `MESSAGE_DELAY_MS` | Per-destination retries and rate limit |
 
 ## Deployment
 
-### Vercel (main application)
+### Vercel (website)
 
-1. Import the repository and set the project root to `quick-ads`.
-2. Build command: `npm run build`. Output is detected automatically.
-3. Add every variable from `.env.example` as a Production/Preview environment
-   variable. `WHATSAPP_SERVICE_SECRET`, `WHATSAPP_SERVICE_URL` and
-   `QUICK_ADS_OPERATOR_EMAILS` are server-only.
-4. Run `npm run db:migrate` against the Turso database once before the first
-   deploy (or from CI). The app also applies pending migrations on first use.
-5. Configure a CORS rule on the R2 bucket allowing `PUT` from the Vercel domain
-   so browser uploads succeed.
+1. Import the repository with the project root `quick-ads`.
+2. Build command `npm run build`.
+3. Set the main-application variables above. `WHATSAPP_SERVICE_SECRET` is
+   server-only. `WHATSAPP_SERVICE_URL` is no longer used.
+4. Run `npm run db:migrate` once against Turso before the first deploy.
+5. Configure R2 CORS to allow `PUT` from the Vercel domain.
 
-### Railway (WhatsApp Ad Service)
+### Railway (WhatsApp service)
 
-1. Create a service from this repository with root directory
-   `quick-ads/whatsapp-service`. `railway.json` uses Nixpacks and `npm start`.
-2. Add a persistent volume mounted at `/data` and set `WHATSAPP_DATA_DIR=/data`.
-   This keeps the linked-device session across redeploys/restarts, so a new QR
-   scan is not required while the session remains valid.
-3. Set `QUICK_ADS_API_URL`, `WHATSAPP_SERVICE_SECRET` (same value as Vercel) and
-   the optional processing variables. Railway injects `PORT`.
-4. Health check path `/health` is configured in `railway.json`. Copy the public
-   domain into `WHATSAPP_SERVICE_URL` on Vercel.
-5. Deploy, then sign in as the operator, open `/app/operator`, and scan the QR
-   code or use a pairing code once.
+1. Create a service from this repository with root `quick-ads/whatsapp-service`.
+   `railway.json` uses Nixpacks, `npm start` and health path `/health`.
+2. Mount a persistent volume at `/data` and set `WHATSAPP_DATA_DIR=/data`.
+3. Set `QUICK_ADS_API_URL`, the same `WHATSAPP_SERVICE_SECRET`,
+   `OWNER_PASSWORD`, and the distribution variables above.
+4. Generate a public domain. Open that domain, sign in as the owner, and connect
+   the Quick Ads WhatsApp account with a QR code or pairing code.
+5. The website does not need the Railway URL and cannot reach the owner console.
 
 ## Internal API contract
 
-All routes require `x-quickads-timestamp` and `x-quickads-signature`.
-Signatures cover `timestamp.METHOD.path.rawBody`.
+All routes require `x-quickads-timestamp` and `x-quickads-signature`. Signatures
+cover `timestamp.METHOD.path.rawBody`.
 
 | Route | Direction | Purpose |
 | --- | --- | --- |
-| `GET /api/internal/campaigns/:id` | service → app | Campaign snapshot, ad, media URL, eligible destinations |
-| `GET /api/internal/campaigns/runnable` | service → app | Campaigns to recover after a restart |
-| `POST /api/internal/distribution` | service → app | `processing`, `sent`, `delivered`, `failed`, `skipped` events |
-| `PATCH /api/internal/groups/:id` | service → app | Group join result, membership and restrictions |
-| `GET /connection` | app → service | Connection status and QR |
-| `POST /connection/pairing-code` | app → service | Request a phone pairing code |
-| `POST /connection/restart` | app → service | Regenerate QR or clear the saved session |
-| `POST /campaigns/start` | app → service | Start distribution |
-| `POST /campaigns/:id/pause` | app → service | Pause |
-| `POST /campaigns/:id/resume` | app → service | Resume |
-| `POST /campaigns/:id/cancel` | app → service | Cancel |
-| `GET /health` | Railway | Health check |
+| `POST /api/internal/submissions/claim` | service → app | Atomically claim one pending submission |
+| `GET /api/internal/submissions/stats` | service → app | Queue counts and recent submissions |
+| `POST /api/internal/submissions/:id/heartbeat` | service → app | Renew the processing lease |
+| `POST /api/internal/submissions/:id/result` | service → app | Record `published` or `failed` plus destination results |
+| `POST /api/internal/submissions/:id/requeue` | service → app | Owner retry of a failed/cancelled submission |
+| `GET /health` | Railway | Public service health check |
 
-The main application is the source of truth for ownership, advertisements,
-campaigns and destinations. Delivery is only recorded when Baileys emits a
-receipt; a successful send call alone marks a destination as `sent`.
+The bot serves its owner console on `/` and `/owner`, with owner-session JSON at
+`/owner/status`. These routes are not part of the HMAC contract and are not
+available from the customer website.
 
 ## Testing
 
@@ -163,22 +182,21 @@ npm run build
 cd whatsapp-service && npm run check
 ```
 
-Manual end-to-end checklist: register → create advertisement → upload media →
-publish → add consented recipient (or import an authorized list) / approved
-group → create campaign → start → watch status in Ad Service → verify
-delivered/failed counts in the dashboard.
-
-The contact directory supports search, consent filtering, pagination, CSV-style
-import with duplicate detection, unsubscribe and removal. Imported rows without
-explicit consent are stored as pending and can never be messaged.
+Verified locally against an isolated database: submit → claim → publish,
+duplicate-claim prevention, retry backoff, attempt exhaustion, owner requeue,
+expired-lease recovery, queue stats, dashboard counts, media downloaded once for
+all destinations, and owner-console authentication/logout. Real WhatsApp
+delivery requires a paired account and is reported separately.
 
 ## Operational notes
 
-- WhatsApp media is fetched from R2 through the signed `/api/internal/campaigns/:id`
-  media URL (public bucket URL or presigned R2 URL), not from the browser.
-- Campaigns can be paused, resumed and cancelled. Individual destination
-  failures do not abort the campaign; permanent errors are not retried.
-- "Delivered" requires a Baileys receipt. Services without receipt support
-  remain `sent`.
-- Group joining uses the official invite API. Restricted, expired or
-  non-promotional groups are recorded as skipped and never bypassed.
+- A WhatsApp disconnection does not delete a submission. The bot waits for the
+  connection, renews its lease, and reports a retryable failure if the wait
+  expires; the queue then retries it.
+- `published` means at least one destination accepted the advertisement. The
+  per-destination summary records every failure.
+- The WhatsApp session lives on the Railway volume. Without a volume, a redeploy
+  requires a new QR scan.
+- Legacy campaign/recipient/group tables from the earlier self-service design
+  are no longer read or written by the application. They can be dropped after a
+  backup if their historical data is no longer needed.

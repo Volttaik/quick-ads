@@ -36,22 +36,3 @@ export function verifyInternalRequest(request: NextRequest, rawBody: string) {
   }
 }
 
-export async function signedServiceRequest(path: string, init: { method?: string; body?: unknown } = {}) {
-  const base = process.env.WHATSAPP_SERVICE_URL?.replace(/\/$/, '');
-  if (!base) throw new ApiError(503, 'The WhatsApp Ad Service URL is not configured.');
-
-  const method = (init.method || 'GET').toUpperCase();
-  const body = init.body === undefined ? '' : JSON.stringify(init.body);
-  const timestamp = Date.now().toString();
-  const signature = signatureFor(timestamp, method, path, body);
-  return fetch(`${base}${path}`, {
-    method,
-    headers: {
-      'content-type': 'application/json',
-      'x-quickads-timestamp': timestamp,
-      'x-quickads-signature': signature,
-    },
-    body: method === 'GET' || method === 'HEAD' ? undefined : body,
-    signal: AbortSignal.timeout(15_000),
-  });
-}

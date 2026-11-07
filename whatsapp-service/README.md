@@ -1,77 +1,91 @@
-# Quick Ads WhatsApp Ad Service
+# Quick Ads WhatsApp service
 
-Standalone Node.js service that connects to WhatsApp through Baileys and
-distributes authorized Quick Ads campaigns to consented recipients, approved
-groups and Status.
+Centrally operated WhatsApp distribution service for Quick Ads. It owns the
+platform's WhatsApp connection, claims advertisement submissions from the main
+application queue, distributes them, and reports the result. It also serves the
+private owner console used to connect the account.
 
-The service never connects to the database directly. It reads campaigns and
-reports delivery through HMAC-signed endpoints on the main Quick Ads app, which
-remains the source of truth for users, advertisements and campaign ownership.
+The advertiser website never exposes this service, its QR code, pairing code or
+connection controls.
 
-## Requirements
+## What it does
 
-- Node.js 20+
-- A WhatsApp account for the linked device
-- The main Quick Ads app deployed and reachable
-- The same `WHATSAPP_SERVICE_SECRET` on both systems
+1. Polls `POST /api/internal/submissions/claim` (HMAC-signed) for pending work.
+2. Claims one submission atomically with a lease and renews it while processing.
+3. Downloads the advertisement media once from the signed URL supplied by the
+   website (public R2 URL or presigned private URL).
+4. Sends to the platform owner's configured destinations:
+   - `DISTRIBUTION_RECIPIENTS` — opted-in numbers/JIDs,
+   - `DISTRIBUTION_GROUPS` — approved group JIDs,
+   - WhatsApp Status when `PUBLISH_STATUS=true` (audience = configured recipients).
+5. Reports each destination and the final `published`/`failed` result to
+   `POST /api/internal/submissions/:id/result`.
+6. Retries transient destination errors and lets the main application requeue
+   failed submissions with backoff.
 
-## Setup
+No destination is selected by an advertiser. Distribution configuration is
+owned by the platform operator through Railway environment variables.
 
-```bash
-npm install
-cp .env.example .env
-# set QUICK_ADS_API_URL and WHATSAPP_SERVICE_SECRET
-npm start
-```
+## Owner console
 
-Health check: `GET /health`.
+Open the Railway public domain in a browser:
 
-Sign in to Quick Ads as the operator and open `/app/operator` (restricted to
-`QUICK_ADS_OPERATOR_EMAILS`). Scan the QR code from WhatsApp → Linked devices,
-or request a pairing code and enter it under **Link with phone number**.
+- `GET /` — owner sign-in and console.
+- `POST /owner/login` — password form; sets an httpOnly, SameSite=Strict cookie.
+- `GET /owner/status` — connection snapshot (QR as a data URL), queue stats,
+  worker status, recent errors.
+- `POST /owner/restart` — restart the socket; `{ "clearSession": true }` also
+  deletes the saved linked-device session.
+- `POST /owner/pairing` — request a pairing code for an international number.
+- `POST /owner/requeue` — retry a failed or cancelled submission.
+
+The console is disabled unless `OWNER_PASSWORD` (12+ characters) is set. Set
+`PUBLIC_URL=https://…` so session cookies are marked `Secure`. Login attempts
+are rate-limited and logout revokes the current token.
 
 ## Environment
 
-| Variable | Purpose |
-| --- | --- |
-| `QUICK_ADS_API_URL` | Base URL of the Quick Ads app |
-| `WHATSAPP_SERVICE_SECRET` | Shared HMAC secret (24+ characters) |
-| `PORT` | HTTP port (Railway injects this) |
-| `WHATSAPP_DATA_DIR` | Persistent Baileys auth and outbound index |
-| `LOG_LEVEL`, `BAILEYS_LOG_LEVEL` | Logging |
-| `CAMPAIGN_CONCURRENCY` | Parallel destination workers |
-| `CAMPAIGN_MAX_RETRIES` | Retry limit for temporary failures |
-| `MESSAGE_DELAY_MS` | Delay between sends |
-| `RECOVERY_POLL_MS` | Queue recovery poll interval |
+```bash
+QUICK_ADS_API_URL=https://your-quick-ads-app.example
+WHATSAPP_SERVICE_SECRET=shared-secret-at-least-24-characters
+OWNER_PASSWORD=a-long-owner-password
+PUBLIC_URL=https://your-service.up.railway.app
+
+WHATSAPP_DATA_DIR=/data
+PORT=3001
+
+DISTRIBUTION_RECIPIENTS=2348012345678,2348098765432
+DISTRIBUTION_GROUPS=120363000000000000@g.us
+PUBLISH_STATUS=true
+INCLUDE_CONTACT_CARD=true
+
+POLL_INTERVAL_MS=15000
+SUBMISSION_MAX_RETRIES=3
+MESSAGE_DELAY_MS=2500
+LOG_LEVEL=info
+```
+
+`WHATSAPP_SERVICE_SECRET` must exactly match the Vercel value. `QUICK_ADS_API_URL`
+must include the protocol. Railway injects `PORT`; do not hard-code it in the
+public URL.
 
 ## Railway
 
-Use this directory as the service root. `railway.json` configures Nixpacks,
-`npm start`, and the `/health` check.
+- Root directory: `quick-ads/whatsapp-service`
+- Build: Nixpacks (see `railway.json`)
+- Start: `npm start`
+- Health check: `/health`
+- Volume: mount at `/data`, set `WHATSAPP_DATA_DIR=/data`
 
-Attach a persistent volume and set `WHATSAPP_DATA_DIR` to its mount path
-(for example `/data`). Without it, the linked-device session is lost on
-redeploy and a new QR scan is required. Run a single replica: one WhatsApp
-session per service.
+The session is stored under `WHATSAPP_DATA_DIR/auth`; keep it on a persistent
+volume or a redeploy will require a new QR scan.
 
-## Behavior
-
-- Two linked-device methods over the same Baileys socket: QR and phone pairing
-  code. Credentials persist in `WHATSAPP_DATA_DIR` and reconnect automatically.
-- Queue-based distribution with controlled concurrency, retries, exponential
-  backoff, rate limiting, and duplicate-send prevention.
-- Campaigns can be started, paused, resumed, cancelled, and recovered after a
-  restart through the `runnable` endpoint.
-- Sends text, images, videos, contact cards, group invitation links, and Status
-  content where the account and platform support it.
-- Only opted-in recipients and approved groups that allow promotions are
-  eligible. Group membership is never treated as private-message consent.
-- A destination is marked `sent` only after the send call succeeds, and
-  `delivered` only when Baileys emits a delivery receipt.
-- Restricted, expired, or unauthorized groups are reported, never bypassed.
-
-## Checks
+## Testing
 
 ```bash
 npm run check
 ```
+
+Full distribution requires a paired WhatsApp account. The queue, media-once,
+result-reporting and owner-console paths can be tested with fakes as described
+in the main repository README.

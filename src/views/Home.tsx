@@ -24,7 +24,7 @@ function Hero() {
       <div className="mx-auto grid max-w-7xl items-end gap-8 px-6 pt-16 md:grid-cols-2 md:pt-20">
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} className="pb-16 md:pb-28">
           <h1 className="text-4xl font-semibold leading-[1.05] tracking-tight text-foreground md:text-6xl">Welcome to Quick Ads.</h1>
-          <p className="mt-5 max-w-lg text-lg text-default-600">Upload a product video. Our WhatsApp Ad Service shares it with approved groups and Status audiences — so real buyers watch it, forward it, and message you directly.</p>
+          <p className="mt-5 max-w-lg text-lg text-default-600">Upload a product video and submit it. Quick Ads reviews approved advertisements and distributes them through its centrally operated WhatsApp service — so real buyers watch, forward and message you directly.</p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button as={Link} href="/register" color="primary" size="lg" endContent={<ArrowRight className="h-4 w-4" />} className="font-medium">Post your first ad</Button>
             <Button as="a" href="#how" variant="bordered" size="lg" className="font-medium">See how it works</Button>
@@ -41,14 +41,14 @@ function Hero() {
 
 const steps = [
   { icon: Upload, t: 'Upload your ad', d: 'Add a short product video or photo, a price, and your WhatsApp number.', img: 'record' },
-  { icon: Send, t: 'The Ad Service shares it', d: 'Your approved WhatsApp groups and opted-in recipients receive the ad.', img: 'talk' },
-  { icon: BarChart3, t: 'Track results', d: 'Watch distribution attempts, delivered messages and campaign results in your dashboard.', img: 'celebrate' },
+  { icon: Send, t: 'Quick Ads distributes it', d: 'Our centrally operated WhatsApp service shares approved advertisements with its authorized audience.', img: 'talk' },
+  { icon: BarChart3, t: 'Track the result', d: 'Follow your submission from pending to published, with the results reported back to your dashboard.', img: 'celebrate' },
 ];
 
 function How() {
   return (
     <section id="how" className="mx-auto max-w-7xl px-6 py-24">
-      <motion.div {...rise} className="max-w-2xl"><p className="text-sm font-medium text-primary">How it works</p><h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">From your phone to thousands of chats</h2></motion.div>
+      <motion.div {...rise} className="max-w-2xl"><p className="text-sm font-medium text-primary">How it works</p><h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">From submission to WhatsApp distribution</h2></motion.div>
       <div className="mt-12 grid gap-5 md:grid-cols-3">
         {steps.map((s, i) => (
           <motion.div key={s.t} {...rise} transition={{ ...rise.transition, delay: i * 0.08 }}>
@@ -73,7 +73,7 @@ function How() {
 const feats = [
   { icon: Users, t: 'Shared between friends', d: 'Ads land in the chats people already use, so they get forwarded instead of skipped.' },
   { icon: MessageCircle, t: 'Buyers message you', d: 'Every ad carries a “Chat on WhatsApp” button straight to your number.' },
-  { icon: Zap, t: 'Live in minutes', d: 'Start from ₦2,000. Choose cities and audiences — no ad manager needed.' },
+  { icon: Zap, t: 'No ad manager needed', d: 'Submit once and let the Quick Ads team handle review, WhatsApp distribution and reporting.' },
   { icon: ShieldCheck, t: 'Reviewed and safe', d: 'Every ad is checked by our team before the Ad Service distributes it.' },
 ];
 
@@ -102,9 +102,9 @@ function Features() {
 }
 
 const plans = [
-  { n: 'Starter', p: '₦2,000', d: '≈ 1,500 views', f: ['1 active ad', '20 WhatsApp groups', 'Basic stats'] },
-  { n: 'Growth', p: '₦10,000', d: '≈ 9,000 views', f: ['5 active ads', '100 groups + statuses', 'Full analytics', 'Announcements'], hot: true },
-  { n: 'Pro', p: '₦30,000', d: '≈ 30,000 views', f: ['Unlimited ads', 'Nationwide groups', 'Priority review', 'Dedicated support'] },
+  { n: 'Starter', p: '₦2,000', d: '≈ 1,500 views', f: ['1 submitted ad', 'Standard review', 'Basic stats'] },
+  { n: 'Growth', p: '₦10,000', d: '≈ 9,000 views', f: ['5 submitted ads', 'Priority distribution', 'Full analytics', 'Announcements'], hot: true },
+  { n: 'Pro', p: '₦30,000', d: '≈ 30,000 views', f: ['Unlimited submissions', 'Nationwide reach', 'Priority review', 'Dedicated support'] },
 ];
 
 function Pricing() {

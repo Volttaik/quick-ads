@@ -94,14 +94,14 @@ export default function SettingsPage() {
           <Switch size="sm" isSelected={dark} onValueChange={setTheme} aria-label="Dark mode" /></div>
       </Panel>
       <Panel title="Account" className="border-danger-200">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-medium">Delete account</p><p className="text-sm text-default-500">Permanently removes your ads, campaigns, recipients, groups and account. This cannot be undone.</p></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-medium">Delete account</p><p className="text-sm text-default-500">Permanently removes your advertisements, submission records and account. This cannot be undone.</p></div>
           <Button color="danger" variant="flat" size="sm" onPress={() => setConfirm(true)}>Delete account</Button></div>
       </Panel>
       <Modal isOpen={confirm} onOpenChange={(open) => { setConfirm(open); if (!open) { setPassword(''); setError(''); } }} size="sm">
         <ModalContent>{(close) => <>
           <ModalHeader>Delete your account?</ModalHeader>
           <ModalBody className="gap-3">
-            <p className="text-sm text-default-500">All advertisements and distribution records for <strong>{profile.email}</strong> will be deleted. Active campaigns must be ended by this action.</p>
+            <p className="text-sm text-default-500">All advertisements and distribution records for <strong>{profile.email}</strong> will be deleted.</p>
             <Input label="Confirm your password" labelPlacement="outside" type="password" variant="bordered" value={password} onValueChange={setPassword} />
             {error && <p className="text-sm text-danger">{error}</p>}
           </ModalBody>

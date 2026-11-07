@@ -13,7 +13,7 @@ export function recipientJid(recipient) {
 }
 
 export function groupJid(group) {
-  if (!group?.whatsappGroupId) throw new Error('Group is not joined.');
+  if (!group?.whatsappGroupId) throw new Error('Group is not configured.');
   return group.whatsappGroupId.includes('@') ? group.whatsappGroupId : `${group.whatsappGroupId}@g.us`;
 }
 
@@ -39,9 +39,9 @@ export function buildText(ad) {
   return buildCaption(ad).slice(0, 4000);
 }
 
-async function mediaContent(ad) {
-  if (!ad.mediaUrl || !ad.mediaType) return null;
-  const media = await downloadMedia(ad.mediaUrl);
+async function mediaContent(ad, prepared) {
+  const media = prepared || (ad.mediaUrl && ad.mediaType ? await downloadMedia(ad.mediaUrl) : null);
+  if (!media) return null;
   if (ad.mediaType === 'video') {
     return {
       video: media.buffer,
@@ -74,23 +74,22 @@ export class MessageSender {
     this.connection = connection;
   }
 
-  async sendToJid(jid, ad, { statusJids = [] } = {}) {
+  async sendToJid(jid, ad, { statusJids = [], media = null, includeContactCard = true } = {}) {
     const isStatus = jid === 'status@broadcast';
-    const media = await mediaContent(ad);
-    const content = media || { text: isStatus ? buildText(ad) : buildText(ad) };
+    const content = (await mediaContent(ad, media)) || { text: buildText(ad) };
     const options = isStatus
       ? { statusJidList: [...new Set(statusJids)].filter(Boolean) }
       : {};
     if (isStatus && options.statusJidList.length === 0) {
-      throw new Error('No consented recipients are available as a WhatsApp Status audience.');
+      throw new Error('No distribution recipients are configured as a WhatsApp Status audience.');
     }
-    if (isStatus && !media) {
+    if (isStatus && !content.image && !content.video) {
       options.backgroundColor = '#F2661B';
       options.font = 1;
     }
     const sent = await this.connection.sendMessage(jid, content, options);
 
-    if (!isStatus && ad.includeContactCard && digits(ad.whatsappNumber || ad.contactPhone)) {
+    if (!isStatus && includeContactCard && digits(ad.whatsappNumber || ad.contactPhone)) {
       try {
         await this.connection.sendMessage(jid, {
           contacts: {
@@ -106,35 +105,22 @@ export class MessageSender {
     return sent;
   }
 
-  async sendToRecipient(recipient, ad) {
-    if (recipient.consentStatus !== 'subscribed') {
-      const error = new Error('Recipient has not opted in to advertising messages.');
-      error.permanent = true;
-      throw error;
-    }
-    return this.sendToJid(recipientJid(recipient), ad);
+  async sendToRecipient(recipient, ad, options = {}) {
+    return this.sendToJid(recipientJid(recipient), ad, options);
   }
 
-  async sendToGroup(group, ad) {
-    if (!group.allowsPromotions) {
-      const error = new Error('Group rules do not permit promotional messages.');
-      error.permanent = true;
-      throw error;
-    }
-    return this.sendToJid(groupJid(group), ad);
+  async sendToGroup(group, ad, options = {}) {
+    return this.sendToJid(groupJid(group), ad, options);
   }
 
-  async sendToStatus(recipients, ad) {
-    const statusJids = recipients
-      .filter((recipient) => recipient?.consentStatus === 'subscribed')
-      .map((recipient) => {
-        try {
-          return recipientJid(recipient);
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean);
-    return this.sendToJid('status@broadcast', ad, { statusJids });
+  async sendToStatus(recipients, ad, options = {}) {
+    const statusJids = recipients.map((recipient) => {
+      try {
+        return recipientJid(recipient);
+      } catch {
+        return null;
+      }
+    }).filter(Boolean);
+    return this.sendToJid('status@broadcast', ad, { ...options, statusJids });
   }
 }

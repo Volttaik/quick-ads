@@ -21,13 +21,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     await transaction(async (tx) => {
-      const campaigns = await tx.execute({ sql: 'SELECT id FROM campaigns WHERE owner_id = ?', args: [user.id] });
-      for (const campaign of campaigns.rows) {
-        const id = String(campaign.id);
-        await tx.execute({ sql: 'DELETE FROM distribution_logs WHERE campaign_id = ?', args: [id] });
-        await tx.execute({ sql: 'DELETE FROM campaign_destinations WHERE campaign_id = ?', args: [id] });
-      }
-      await tx.execute({ sql: 'DELETE FROM campaigns WHERE owner_id = ?', args: [user.id] });
+      await tx.execute({ sql: 'DELETE FROM advertisement_submissions WHERE owner_id = ?', args: [user.id] });
       await tx.execute({ sql: 'DELETE FROM reviews WHERE owner_id = ?', args: [user.id] });
       await tx.execute({ sql: 'DELETE FROM advertisement_media WHERE advertisement_id IN (SELECT id FROM advertisements WHERE owner_id = ?)', args: [user.id] });
       await tx.execute({ sql: 'DELETE FROM advertisements WHERE owner_id = ?', args: [user.id] });

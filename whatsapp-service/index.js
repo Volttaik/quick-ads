@@ -2,26 +2,27 @@ import { config } from './src/config.js';
 import { logger } from './src/logger.js';
 import { ConnectionManager } from './src/connection/manager.js';
 import { MainAppClient } from './src/api/client.js';
-import { OutboundStore } from './src/queue/outbound-store.js';
-import { CampaignRunner } from './src/campaigns/runner.js';
-import { createApiServer } from './src/api/server.js';
+import { MessageSender } from './src/distribution/sender.js';
+import { SubmissionProcessor } from './src/submissions/processor.js';
+import { createOwnerServer } from './src/owner/server.js';
 
 async function main() {
-  logger.info({ port: config.port, dataDir: config.dataDir }, 'starting Quick Ads WhatsApp Ad Service');
-
-  const outbound = new OutboundStore(config.dataDir);
-  await outbound.load();
+  logger.info({ port: config.port, dataDir: config.dataDir }, 'starting Quick Ads WhatsApp service');
 
   const connection = new ConnectionManager();
   await connection.start();
 
   const client = new MainAppClient();
-  const runner = new CampaignRunner({ client, connection, outboundStore: outbound });
-  runner.startRecoveryLoop();
+  const processor = new SubmissionProcessor({
+    client,
+    connection,
+    sender: new MessageSender(connection),
+  });
+  processor.start();
 
-  const server = createApiServer({ connection, runner });
+  const server = createOwnerServer({ connection, processor, client });
   server.listen(config.port, '0.0.0.0', () => {
-    logger.info({ port: config.port }, 'Ad Service API listening');
+    logger.info({ port: config.port }, 'owner console and health endpoint listening');
   });
 
   let closing = false;
@@ -29,7 +30,7 @@ async function main() {
     if (closing) return;
     closing = true;
     logger.info({ signal }, 'shutting down');
-    runner.stop();
+    processor.stop();
     server.close();
     await connection.stop();
     setTimeout(() => process.exit(0), 1000).unref();

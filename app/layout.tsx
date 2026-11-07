@@ -5,7 +5,7 @@ import '@/index.css';
 
 export const metadata: Metadata = {
   title: 'Quick Ads — Get your products seen',
-  description: 'Create advertisements and distribute them through approved WhatsApp groups, recipients and Status with Quick Ads.',
+  description: 'Submit advertisements to Quick Ads for distribution through its centrally operated WhatsApp advertising service.',
 };
 
 const themeScript = `

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Home, Compass, Plus, Megaphone, User, Menu, Bell, BarChart3, Star, Radio, Wallet, Settings, HelpCircle, LogOut } from 'lucide-react';
+import { Home, Compass, Plus, Megaphone, User, Menu, Bell, BarChart3, Star, Wallet, Settings, HelpCircle, LogOut } from 'lucide-react';
 import { Avatar, Badge, Button, Dropdown, DropdownItem, DropdownMenu, DropdownSection, DropdownTrigger } from '@heroui/react';
 import { cn } from '@/lib/utils';
 import Logo from './Logo';
@@ -21,7 +21,6 @@ const primary = [
 const side = [
   { href: '/app/analytics', icon: BarChart3, label: 'Analytics' },
   { href: '/app/reviews', icon: Star, label: 'Reviews' },
-  { href: '/app/ad-service', icon: Radio, label: 'Ad Service' },
   { href: '/app/wallet', icon: Wallet, label: 'Wallet & billing' },
   { href: '/app/notifications', icon: Bell, label: 'Notifications' },
   { href: '/app/settings', icon: Settings, label: 'Settings' },

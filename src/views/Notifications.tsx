@@ -23,7 +23,7 @@ export default function Notifications() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow="Notifications" title="Updates" subtitle="Activity on your ads, campaigns and account."
+      <PageHeader eyebrow="Notifications" title="Updates" subtitle="Activity on your advertisements, submissions and account."
         image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/h5wJ3BcwQCoy2tFMuxE89F/img_17mudEVdBHCrbw-k.jpg" alt="Character on a phone call" />}
         actions={<Button size="sm" variant="bordered" className="bg-background font-medium" isDisabled={!notifications.some((notification) => !notification.read)} onPress={() => void markAllRead()}>Mark all as read</Button>} />
       <Card shadow="none" className="divide-y divide-default-100 border border-default-200">

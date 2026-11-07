@@ -1,28 +1,47 @@
 import { z } from 'zod';
 
-const optionalUrl = z.union([z.string().trim().url('Enter a valid URL'), z.literal('')]).optional();
+const optionalUrl = z
+  .union([z.string().trim().url('Enter a valid URL'), z.literal('')])
+  .optional()
+  .default('');
+
+/** Normalizes local numbers to E.164 digits and keeps explicit international numbers. */
+export function normalizePhone(value: string) {
+  const trimmed = value.trim();
+  let digits = trimmed.replace(/\D/g, '');
+  if (!trimmed.startsWith('+')) {
+    if (digits.length === 11 && digits.startsWith('0')) digits = `234${digits.slice(1)}`;
+    else if (digits.length === 10 && /^[789]/.test(digits)) digits = `234${digits}`;
+  }
+  return digits;
+}
+
+const contactPhone = z
+  .string()
+  .trim()
+  .min(1, 'Enter the phone number interested recipients can use to contact the advertiser')
+  .transform(normalizePhone)
+  .refine((value) => /^[1-9]\d{7,14}$/.test(value), 'Enter a valid phone number, including the country code');
+
+const image = z.object({
+  key: z.string().min(1, 'Upload an advertisement image'),
+  type: z.literal('image'),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+  size: z.number().int().positive().max(10 * 1024 * 1024, 'Images must be 10 MB or smaller'),
+});
 
 export const adInputSchema = z.object({
-  title: z.string().trim().min(3, 'Give your ad a title').max(140),
-  description: z.string().trim().min(10, 'Add at least 10 characters').max(3000),
-  category: z.string().trim().min(1, 'Choose a category').max(80),
-  price: z.number().nonnegative('Enter a valid price').max(1_000_000_000),
-  budget: z.number().min(0).max(10_000_000),
-  audience: z.array(z.string().trim().min(1)).min(1, 'Pick at least one audience').max(20),
-  cta: z.string().trim().min(1).max(80),
-  endsAt: z.string().optional(),
-  advertiserName: z.string().trim().max(120).optional(),
-  contactPhone: z.string().trim().max(30).optional(),
-  whatsapp: z.string().trim().max(30).optional(),
+  title: z.string().trim().min(3, 'Give your advertisement a title').max(140),
+  message: z.string().trim().min(10, 'Add at least 10 characters').max(3000),
+  contactPhone,
   websiteUrl: optionalUrl,
-  groupInviteUrl: z.union([z.string().trim().url('Enter a valid group invitation URL'), z.literal('')]).optional(),
-  media: z
-    .object({
-      key: z.string().min(1),
-      type: z.enum(['image', 'video']),
-      mimeType: z.string().min(1),
-      size: z.number().int().positive(),
-    })
-    .optional(),
-  status: z.enum(['draft', 'pending']).default('pending'),
+  instagramUrl: optionalUrl,
+  facebookUrl: optionalUrl,
+  otherSocialUrl: optionalUrl,
+  media: image,
 });
+
+export const adUpdateSchema = adInputSchema.extend({
+  media: image.optional(),
+});
+
