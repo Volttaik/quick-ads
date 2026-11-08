@@ -79,6 +79,14 @@ type PreviewResponse = {
     remainingOnPage: number;
     publicUrl: string;
   };
+  audience?: {
+    quantity: number;
+    personal: number;
+    network: number;
+    total: number;
+    shortfall: number;
+    personalAvailable: number;
+  };
 };
 
 function fileSize(bytes: number) {
@@ -871,6 +879,39 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
                   {compensated && standing && <span>{standing.durationDays}-day distribution</span>}
                 </div>
               </div>
+
+              {smsPreview?.audience && smsPreview.audience.quantity > 0 && (
+                <div className="rounded-large border border-default-200 bg-default-50/70 p-4">
+                  <p className="text-sm font-medium">Your campaign audience</p>
+                  <div className="mt-2 flex flex-col gap-1 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-default-500">Your imported contacts</span>
+                      <span className="font-semibold">{formatMessages(smsPreview.audience.personal)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-default-500">Quick Ads network</span>
+                      <span className="font-semibold">{formatMessages(smsPreview.audience.network)}</span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-3 border-t border-default-200 pt-1">
+                      <span className="font-medium">Total recipients</span>
+                      <span className="font-semibold">{formatMessages(smsPreview.audience.total)}</span>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] leading-relaxed text-default-500">
+                    Your own imported contacts are selected first. The shared network only fills what is left of your package.
+                  </p>
+                  {smsPreview.audience.shortfall > 0 && (
+                    <p role="alert" className="mt-2 flex items-start gap-2 rounded-medium border border-warning-200 bg-warning-50 px-3 py-2 text-xs text-warning-700">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        Only {formatMessages(smsPreview.audience.total)} eligible recipients are available right now,{' '}
+                        {formatMessages(smsPreview.audience.shortfall)} short of this package. You can still launch; the rest
+                        is filled as the network grows.
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
 
               {serverError && (
                 <p role="alert" className="flex items-start gap-2 rounded-medium border border-danger-200 bg-danger-50 px-3 py-2 text-sm text-danger-700">

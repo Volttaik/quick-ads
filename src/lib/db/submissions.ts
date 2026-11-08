@@ -13,6 +13,7 @@ import {
   ensureAdvertiserPreview,
   recoverStaleAdvertiserPreviews,
 } from '@/lib/db/preview-sms';
+import { planCampaignRecipients, selectPlannedRecipients } from '@/lib/db/campaign-audience';
 import { displayPhone } from '@/lib/sms/phone';
 import { publicAdvertisementUrl } from '@/lib/public-url';
 import type { SubmissionStatus, SubmissionSummary } from '@/lib/types';
@@ -307,55 +308,38 @@ async function enqueueRecipients(input: {
   const slots = Math.min(limit, budgetSlots);
   if (slots <= 0) return 0;
 
-  // Consent and approval are owner-controlled settings. STOP, DND, duplicate
-  // prevention and the frequency limits are always enforced.
-  const consentClause = settings.requireConsent
-    ? "c.consent_status = 'subscribed'"
-    : "c.consent_status <> 'unsubscribed'";
-  const approvalClause = settings.requireApproval
-    ? "c.approval_status = 'approved'"
-    : "c.approval_status <> 'rejected'";
-  const contacts = await all<{ id: string; phone: string }>(
-    `SELECT c.id, c.phone FROM sms_contacts c
-      WHERE ${consentClause}
-        AND ${approvalClause}
-        AND c.dnd_status <> 'registered'
-        AND NOT EXISTS (SELECT 1 FROM sms_suppressions s WHERE s.phone = c.phone)
-        AND NOT EXISTS (
-          SELECT 1 FROM sms_messages mine
-           WHERE mine.submission_id = ? AND mine.phone = c.phone
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM sms_messages recent
-           WHERE recent.phone = c.phone
-             AND recent.status IN ('submitted','accepted','delivered')
-             AND recent.submitted_at >= ?
-        )
-        AND (? <= 0 OR (
-          SELECT COUNT(*) FROM sms_messages today
-           WHERE today.phone = c.phone
-             AND today.status IN ('submitted','accepted','delivered')
-             AND today.submitted_at >= ?
-        ) < ?)
-        AND (
-          SELECT COUNT(*) FROM sms_messages week
-           WHERE week.phone = c.phone
-             AND week.status IN ('submitted','accepted','delivered')
-             AND week.submitted_at >= ?
-        ) < ?
-      ORDER BY COALESCE(c.last_advertisement_at, '') ASC, c.created_at ASC
-      LIMIT ?`,
-    [
-      campaign.submission_id,
-      spacingCutoff,
-      settings.dailyAdLimit,
-      todayCutoff,
-      settings.dailyAdLimit,
-      weekCutoff,
-      settings.weeklyAdLimit,
-      slots,
-    ],
+  // The purchased quantity is a hard ceiling for the whole campaign: messages
+  // already queued plus this batch can never exceed the package.
+  const target = Math.max(0, Number(campaign.target_reach) || 0);
+  const queuedTotal = await one<{ total: number }>(
+    'SELECT COUNT(*) AS total FROM sms_messages WHERE submission_id = ?',
+    [campaign.submission_id],
   );
+  const purchasedLeft = target > 0 ? Math.max(0, target - (Number(queuedTotal?.total) || 0)) : slots;
+  const allowed = Math.min(slots, purchasedLeft);
+  if (allowed <= 0) return 0;
+
+  // The advertiser's own imported contacts come first, in import order, and the
+  // shared network fills the remainder of the package. The selection is stored
+  // on the campaign before anything is queued.
+  await planCampaignRecipients({ campaign });
+  let contacts = await selectPlannedRecipients({
+    submissionId: campaign.submission_id,
+    limit: allowed,
+    settings,
+  });
+  // A personal contact can become ineligible after planning (an opt-out, DND or
+  // spacing limit). Fill that gap from the rest of the audience when possible.
+  if (contacts.length < allowed) {
+    const topUp = await planCampaignRecipients({ campaign, extra: allowed - contacts.length });
+    if (topUp.planned > 0) {
+      contacts = await selectPlannedRecipients({
+        submissionId: campaign.submission_id,
+        limit: allowed,
+        settings,
+      });
+    }
+  }
 
   const nowIso = isoNow();
   let inserted = 0;
@@ -380,6 +364,20 @@ async function enqueueRecipients(input: {
       ],
     );
     inserted += Number(result.rowsAffected) || 0;
+  }
+
+  // Stamping the groups that just received a message rotates the next batch,
+  // and the next campaign, onto the groups that have been idle longest.
+  const usedGroups = [
+    ...new Set(contacts.map((contact) => contact.group_id).filter((id): id is string => Boolean(id))),
+  ];
+  if (usedGroups.length) {
+    const stamp = isoNow();
+    await run(
+      `UPDATE sms_audience_groups SET last_used_at = ?, updated_at = ?
+        WHERE id IN (${usedGroups.map(() => '?').join(',')})`,
+      [stamp, stamp, ...usedGroups],
+    );
   }
   return inserted;
 }
@@ -625,7 +623,12 @@ function dispatchLimits(settings: Awaited<ReturnType<typeof getSmsSettings>>) {
     Number.isFinite(configuredDelay) && configuredDelay >= 0
       ? Math.min(10_000, Math.trunc(configuredDelay))
       : 300;
-  return { batchSize, maxBatches, delayMs };
+  const configuredMessageDelay = Number(process.env.SMS_MESSAGE_DELAY_MS);
+  const messageDelayMs =
+    Number.isFinite(configuredMessageDelay) && configuredMessageDelay >= 0
+      ? Math.min(5_000, Math.trunc(configuredMessageDelay))
+      : 250;
+  return { batchSize, maxBatches, delayMs, messageDelayMs };
 }
 
 /**
@@ -657,7 +660,7 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
     return { ok: false as const, reason: 'provider_balance_low', processed: 0, sent: 0, failed: 0, batches: 0 };
   }
 
-  const { batchSize, maxBatches, delayMs } = dispatchLimits(settings);
+  const { batchSize, maxBatches, delayMs, messageDelayMs } = dispatchLimits(settings);
   const maxTotal = Math.max(1, Math.trunc(options.maxMessages || batchSize * maxBatches));
   const capacityStart = await globalCapacity(settings);
   let processed = 0;
@@ -775,6 +778,9 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
         } else if (outcome.error !== 'retry' && outcome.error !== 'duplicate') {
           failed += 1;
         }
+        // A built-in pause paces the burst without needing a scheduler: the
+        // provider is called one message at a time, with a short gap between.
+        if (messageDelayMs > 0) await sleep(messageDelayMs);
       }
 
       if (sentThisBatch > 0) {

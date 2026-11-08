@@ -16,6 +16,8 @@ export type SmsSettings = {
   requireConsent: boolean;
   /** When false, owner approval is not required before sending. */
   requireApproval: boolean;
+  /** How many numbers one audience phone group holds. */
+  audienceGroupSize: number;
   updatedAt: string;
 };
 
@@ -31,6 +33,7 @@ type SmsSettingsRow = {
   weekly_ad_limit: number;
   require_consent: number;
   require_approval: number;
+  audience_group_size: number;
   updated_at: string;
 };
 
@@ -54,6 +57,7 @@ export async function getSmsSettings(): Promise<SmsSettings> {
       weeklyAdLimit: 3,
       requireConsent: false,
       requireApproval: false,
+      audienceGroupSize: 10,
       updatedAt: '',
     };
   }
@@ -69,6 +73,7 @@ export async function getSmsSettings(): Promise<SmsSettings> {
     weeklyAdLimit: Math.min(20, Math.max(1, Number(row.weekly_ad_limit) || 3)),
     requireConsent: Number(row.require_consent) === 1,
     requireApproval: Number(row.require_approval) === 1,
+    audienceGroupSize: Math.min(200, Math.max(1, Number(row.audience_group_size) || 10)),
     updatedAt: row.updated_at || '',
   };
 }
@@ -81,7 +86,8 @@ export async function updateSmsSettings(input: Partial<Omit<SmsSettings, 'update
     `UPDATE sms_settings SET
        sender_id = ?, cost_per_page_kobo = ?, daily_send_limit = ?, hourly_send_limit = ?,
        batch_size = ?, max_attempts = ?, min_spacing_hours = ?, daily_ad_limit = ?,
-       weekly_ad_limit = ?, require_consent = ?, require_approval = ?, updated_at = ?
+       weekly_ad_limit = ?, require_consent = ?, require_approval = ?,
+       audience_group_size = ?, updated_at = ?
      WHERE id = 'default'`,
     [
       next.senderId.slice(0, 11),
@@ -95,6 +101,7 @@ export async function updateSmsSettings(input: Partial<Omit<SmsSettings, 'update
       Math.round(next.weeklyAdLimit),
       next.requireConsent ? 1 : 0,
       next.requireApproval ? 1 : 0,
+      Math.min(200, Math.max(1, Math.round(next.audienceGroupSize) || 10)),
       new Date().toISOString(),
     ],
   );

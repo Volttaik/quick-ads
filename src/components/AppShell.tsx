@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { Home, Compass, Plus, Megaphone, User, Menu, Bell, BarChart3, Star, Wallet, Settings, HelpCircle, LogOut, Users } from 'lucide-react';
+import { Home, Compass, Plus, Megaphone, User, Menu, Bell, BarChart3, Star, Wallet, Settings, HelpCircle, LogOut, Users, ShieldCheck } from 'lucide-react';
 import { Avatar, Badge, Button, Dropdown, DropdownItem, DropdownMenu, DropdownSection, DropdownTrigger } from '@heroui/react';
 import { cn } from '@/lib/utils';
 import Logo from './Logo';
@@ -24,7 +24,8 @@ const side = [
   { href: '/app/notifications', icon: Bell, label: 'Notifications' },
   { href: '/app/settings', icon: Settings, label: 'Settings' },
   { href: '/app/help', icon: HelpCircle, label: 'Help center' },
-  { href: '/app/contacts', icon: Users, label: 'Contacts', adminOnly: true },
+  { href: '/app/contacts', icon: Users, label: 'Contacts' },
+  { href: '/app/contacts/directory', icon: ShieldCheck, label: 'Network directory', adminOnly: true },
 ];
 
 function isActive(pathname: string, href: string, exact = false) {

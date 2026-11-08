@@ -5,6 +5,7 @@ import { getSessionUser } from '@/lib/auth/session';
 import { advertisementPublicLink } from '@/lib/db/public-link';
 import { estimateCampaign } from '@/lib/db/submissions';
 import { countEligibleContacts } from '@/lib/db/contacts';
+import { campaignAudience } from '@/lib/db/campaign-audience';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { PACKAGE_CODES, getPackage } from '@/lib/packages';
 import { appBaseUrl } from '@/lib/public-url';
@@ -37,6 +38,12 @@ export async function POST(request: NextRequest) {
     const settings = await getSmsSettings();
     const selected = input.packageCode ? getPackage(input.packageCode) : null;
     const recipients = await countEligibleContacts(input.advertisementId);
+    // How the purchased quantity will be filled: the advertiser's own contacts
+    // first, then the shared network. Aggregate counts only — never numbers.
+    const audience = await campaignAudience({
+      ownerId: user.id,
+      quantity: selected ? selected.targetReach : recipients,
+    });
 
     // The link is generated the same way it will be on save: the advertiser's
     // handle plus a slug from the title, so the preview is the real URL shape.
@@ -68,6 +75,14 @@ export async function POST(request: NextRequest) {
         eligibleRecipients: recipients,
         priceKobo: selected ? Math.round(selected.price * 100) : 0,
         packageName: selected?.name || '',
+      },
+      audience: {
+        quantity: audience.quantity,
+        personal: audience.personal,
+        network: audience.network,
+        total: audience.total,
+        shortfall: audience.shortfall,
+        personalAvailable: audience.personalAvailable,
       },
     });
   } catch (error) {

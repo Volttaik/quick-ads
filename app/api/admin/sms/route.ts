@@ -4,6 +4,7 @@ import { assertSameOrigin, errorResponse, json, parseBody } from '@/lib/api';
 import { requireAdmin } from '@/lib/auth/admin';
 import { smsQueueStats } from '@/lib/db/submissions';
 import { getSmsSettings, updateSmsSettings } from '@/lib/db/sms-settings';
+import { audienceGroupStats, refreshAudienceGroups } from '@/lib/db/audience-groups';
 import { getSmsProvider, smsProviderConfigured } from '@/lib/sms/provider';
 
 export const runtime = 'nodejs';
@@ -15,10 +16,11 @@ export async function GET() {
     await requireAdmin();
     const settings = await getSmsSettings();
     const provider = getSmsProvider();
-    const [balance, senderIds, queue] = await Promise.all([
+    const [balance, senderIds, queue, groups] = await Promise.all([
       smsProviderConfigured() ? provider.balance().catch(() => null) : Promise.resolve(null),
       smsProviderConfigured() ? provider.senderIds().catch(() => null) : Promise.resolve(null),
       smsQueueStats(),
+      audienceGroupStats(),
     ]);
     return json({
       configured: smsProviderConfigured(),
@@ -28,6 +30,7 @@ export async function GET() {
       balance,
       senderIds,
       queue,
+      groups,
     });
   } catch (error) {
     return errorResponse(error);
@@ -45,6 +48,7 @@ const settingsSchema = z.object({
   weeklyAdLimit: z.number().int().min(1).max(20).optional(),
   requireConsent: z.boolean().optional(),
   requireApproval: z.boolean().optional(),
+  audienceGroupSize: z.number().int().min(1).max(200).optional(),
   costPerPageKobo: z.number().int().min(1).optional(),
 });
 
@@ -55,6 +59,32 @@ export async function PATCH(request: NextRequest) {
     await requireAdmin();
     const input = await parseBody(request, settingsSchema);
     return json({ settings: await updateSmsSettings(input) });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+const rebuildSchema = z.object({
+  action: z.literal('rebuild-groups'),
+  size: z.number().int().min(1).max(200).optional(),
+});
+
+/**
+ * Rebuilds the audience phone groups from the current contact roster. Normally
+ * automatic on the next dispatch; this exists so the owner can regroup after a
+ * large import without waiting for a campaign.
+ */
+export async function POST(request: NextRequest) {
+  try {
+    assertSameOrigin(request);
+    await requireAdmin();
+    const input = await parseBody(request, rebuildSchema);
+    const settings = await getSmsSettings();
+    const groups = await refreshAudienceGroups({
+      ...settings,
+      size: input.size ?? settings.audienceGroupSize,
+    });
+    return json({ groups });
   } catch (error) {
     return errorResponse(error);
   }
