@@ -80,7 +80,7 @@ export default function Dashboard() {
               {stats.recentSubmissions.map((ad) => (
                 <Link key={ad.id} href={`/app/ads/${ad.id}`} className="flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0 hover:opacity-80">
                   <p className="flex-1 truncate text-sm font-medium">{ad.title}</p>
-                  <span className="text-xs text-default-500">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : '—'}</span>
+                  <span className="text-xs text-default-500">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : 'Not submitted'}</span>
                   <StatusChip status={ad.submissionStatus} />
                 </Link>
               ))}

@@ -138,6 +138,43 @@
     -webkit-mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
     mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
   }
+  /*
+    Package surfaces carry a per-tier tint set from the React card and adapt to
+    the dark theme without hard-coding a second palette per tier.
+  */
+  .package-surface {
+    @apply bg-content1;
+    background-image: linear-gradient(135deg, var(--tier-tint, #fff7ed) 0%, transparent 72%);
+  }
+  .dark .package-surface {
+    background-image: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--tier-accent, #f2661b) 16%, transparent) 0%,
+      transparent 72%
+    );
+  }
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/*
+  Respect the operating-system reduced-motion preference everywhere: decorative
+  transitions collapse, and nothing waits on an animation to become usable.
+*/
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Invalid fields: only the border turns red — labels, text and helper text stay neutral */

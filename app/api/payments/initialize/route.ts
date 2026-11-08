@@ -11,13 +11,14 @@ import {
 } from '@/lib/api';
 import { getSessionUser } from '@/lib/auth/session';
 import { startPayment } from '@/lib/db/payments';
+import { PACKAGE_CODES } from '@/lib/packages';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const schema = z.object({
   adId: z.string().uuid(),
-  packageCode: z.enum(['small', 'medium', 'mega']).optional(),
+  packageCode: z.enum(PACKAGE_CODES).optional(),
 });
 
 /** Creates/reuses the campaign order and starts a Paystack checkout. */

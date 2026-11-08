@@ -1,3 +1,5 @@
+import type { PackageCode } from '@/lib/packages';
+
 export type AdStatus =
   | 'awaiting_payment'
   | 'pending'
@@ -227,7 +229,7 @@ export type AdInput = {
   otherSocialUrl?: string;
   media?: { key: string; type: 'image'; mimeType: string; size: number };
   /** Advertising package purchased for this campaign. */
-  packageCode?: 'small' | 'medium' | 'mega';
+  packageCode?: PackageCode;
   /** Saves the advertisement without queueing it for distribution. */
   draft?: boolean;
   /** Consumes a claimed Free Ad Standing instead of starting a payment. */

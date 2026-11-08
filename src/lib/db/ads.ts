@@ -8,7 +8,7 @@ import { estimateCampaign, parseSummary } from '@/lib/db/submissions';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { abandonOrder, getOrderByAd, orderInsertStatement } from '@/lib/db/payments';
 import { campaignEnd, recordCampaignEvent } from '@/lib/db/campaigns';
-import { getPackage } from '@/lib/packages';
+import { getCurrentPackage, getPackage } from '@/lib/packages';
 import { advertisementPublicUrl } from '@/lib/public-url';
 
 export type AdRow = {
@@ -298,7 +298,7 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
   // SMS is text-only: creative media is optional and never required to submit.
   if (input.media) assertMediaKey(ownerId, input.media.key);
 
-  const selectedPackage = getPackage(input.packageCode);
+  const selectedPackage = getCurrentPackage(input.packageCode);
   if (!draft && !selectedPackage) {
     throw new ApiError(422, 'Choose an advertising package before submitting.');
   }
@@ -393,7 +393,7 @@ async function createCompensatedAdvertisement(ownerId: string, input: AdInput): 
     id: string;
     owner_id: string;
     original_order_id: string;
-    package_code: 'small' | 'medium' | 'mega';
+    package_code: string;
     package_name: string;
     package_price_kobo: number;
     target_reach: number;

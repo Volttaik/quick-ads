@@ -8,7 +8,8 @@ import { Button, Chip, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader 
 import { PageHeader, Panel, StatCard, StatusChip, Thumb } from '@/components/ui';
 import { CampaignReport } from '@/components/CampaignReport';
 import { compact, useStore } from '@/lib/store';
-import { PACKAGES, formatNaira, type PackageCode } from '@/lib/packages';
+import { PACKAGES, formatMessages, formatNaira, normalizePackageCode, type PackageCode } from '@/lib/packages';
+import { PackageSelector } from '@/components/PackageSelector';
 import type { PaymentStatus } from '@/lib/types';
 
 const paymentLabels: Record<PaymentStatus, string> = {
@@ -34,7 +35,7 @@ export default function AdDetail() {
   const [busy, setBusy] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [packageOpen, setPackageOpen] = useState(false);
-  const [packageChoice, setPackageChoice] = useState<PackageCode>('small');
+  const [packageChoice, setPackageChoice] = useState<PackageCode>(PACKAGES[0].code);
   const ad = ads.find((item) => item.id === id);
 
   // A failed list request must read as an error with a retry — not as a
@@ -55,7 +56,7 @@ export default function AdDetail() {
   if (!ad) return <div className="py-20 text-center"><p className="text-default-500">Ad not found.</p><Button as="a" href="/app/ads" className="mt-4">Back to ads</Button></div>;
 
   const pay = async (code?: PackageCode) => {
-    const selected = code || (ad.package?.code as PackageCode | undefined);
+    const selected = code || normalizePackageCode(ad.package?.code) || undefined;
     if (!selected) {
       setPackageOpen(true);
       return;
@@ -110,6 +111,9 @@ export default function AdDetail() {
   const canDelete = ad.submissionStatus !== 'cancelled';
   const failed = Number(ad.distribution.failed) || 0;
   const uniqueReached = Number(ad.distribution.uniqueReached ?? ad.reachedCount) || 0;
+  // A complimentary placement is a completed campaign, not a Paystack payment.
+  // Keep its payment wording truthful instead of showing "Payment successful".
+  const isComplimentary = Boolean(ad.compensationApplied || (ad.package && ad.package.price === 0));
 
   return (
     <div className="flex flex-col gap-6">
@@ -165,20 +169,36 @@ export default function AdDetail() {
 
       <Panel title="Campaign & payment">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
+          <div className="min-w-0">
             <p className="text-xs uppercase tracking-wide text-default-500">Package</p>
             <p className="mt-1 font-semibold">{ad.package?.name || 'Not selected'}</p>
-            {ad.package && <p className="text-xs text-default-500">{ad.package.targetReach}+ reach target · {ad.package.durationDays}-day distribution</p>}
+            <p className="text-xs text-default-500">
+              {ad.package
+                ? `${formatMessages(ad.package.targetReach)} messages · ${ad.package.durationDays}-day distribution`
+                : 'No package selected'}
+            </p>
           </div>
-          <div>
+          <div className="min-w-0">
             <p className="text-xs uppercase tracking-wide text-default-500">Amount</p>
-            <p className="mt-1 font-semibold">{ad.package ? formatNaira(ad.package.price) : '—'}</p>
-            <p className="text-xs text-default-500">{ad.package ? 'One-time payment' : 'No charge'}</p>
+            <p className="mt-1 font-semibold">
+              {isComplimentary
+                ? 'Complimentary'
+                : ad.package
+                  ? formatNaira(ad.package.price)
+                  : 'No charge'}
+            </p>
+            <p className="text-xs text-default-500">
+              {isComplimentary ? 'No payment required' : ad.package ? 'One-time payment' : 'Legacy campaign'}
+            </p>
           </div>
-          <div>
+          <div className="min-w-0">
             <p className="text-xs uppercase tracking-wide text-default-500">Payment</p>
             <div className="mt-1.5">
-              {ad.paymentStatus ? (
+              {isComplimentary ? (
+                <Chip size="sm" variant="flat" color="success">
+                  Complimentary placement
+                </Chip>
+              ) : ad.paymentStatus ? (
                 <Chip size="sm" variant="flat" color={paymentColors[ad.paymentStatus]} className="capitalize">
                   {paymentLabels[ad.paymentStatus]}
                 </Chip>
@@ -186,11 +206,17 @@ export default function AdDetail() {
                 <span className="text-sm text-default-500">Legacy campaign — no payment record</span>
               )}
             </div>
-            {ad.paidAt && <p className="mt-1 text-xs text-default-500">Verified {new Date(ad.paidAt).toLocaleDateString()}</p>}
+            {isComplimentary ? (
+              <p className="mt-1 text-xs text-default-500">No card charged</p>
+            ) : (
+              ad.paidAt && <p className="mt-1 text-xs text-default-500">Verified {new Date(ad.paidAt).toLocaleDateString()}</p>
+            )}
           </div>
-          <div>
+          <div className="min-w-0">
             <p className="text-xs uppercase tracking-wide text-default-500">Reference</p>
-            <p className="mt-1 truncate font-mono text-xs">{ad.paymentReference || '—'}</p>
+            <p className="mt-1 max-w-full truncate font-mono text-xs" title={ad.paymentReference || undefined}>
+              {ad.paymentReference || (isComplimentary ? 'Complimentary placement' : legacyCampaign ? 'No payment record' : 'Not issued yet')}
+            </p>
             {unpaid && !isDraft && (
               <Button size="sm" variant="bordered" className="mt-2 font-medium" isLoading={busy} onPress={() => void pay()}>
                 {ad.paymentStatus === 'failed' || ad.paymentStatus === 'abandoned' ? 'Retry payment' : 'Pay now'}
@@ -199,7 +225,9 @@ export default function AdDetail() {
           </div>
         </div>
         <p className="mt-4 text-xs text-default-500">
-          Quick Ads verifies every payment with Paystack on the server before the advertisement can be distributed. Payment success unlocks the campaign; it does not guarantee a particular number of views.
+          {isComplimentary
+            ? 'This campaign was applied from a complimentary placement. No card was charged, and the campaign follows the same distribution process as a paid one.'
+            : 'Quick Ads verifies every payment with Paystack on the server before the advertisement can be distributed. Payment success unlocks the campaign; it does not guarantee a particular number of views.'}
         </p>
       </Panel>
 
@@ -220,19 +248,8 @@ export default function AdDetail() {
           <ModalHeader>Choose an advertising package</ModalHeader>
           <ModalBody>
             <p className="text-sm text-default-500">One payment per campaign. No subscription or recurring billing.</p>
-            <div className="mt-2 grid gap-3 sm:grid-cols-3">
-              {PACKAGES.map((item) => (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() => setPackageChoice(item.code)}
-                  className={`rounded-large border p-4 text-left ${packageChoice === item.code ? 'border-primary bg-orange-50/60 ring-1 ring-primary' : 'border-default-200'}`}
-                >
-                  <p className="text-sm font-semibold">{item.name}</p>
-                  <p className="mt-1 text-xl font-semibold">{formatNaira(item.price)}</p>
-                  <p className="text-xs font-medium text-primary">{item.targetReach}+ reach target</p>
-                </button>
-              ))}
+            <div className="mt-2">
+              <PackageSelector value={packageChoice} onChange={setPackageChoice} hint="100 messages · ₦1,000" />
             </div>
           </ModalBody>
           <ModalFooter>

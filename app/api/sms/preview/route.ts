@@ -5,7 +5,7 @@ import { getSessionUser } from '@/lib/auth/session';
 import { estimateCampaign } from '@/lib/db/submissions';
 import { countEligibleContacts } from '@/lib/db/contacts';
 import { getSmsSettings } from '@/lib/db/sms-settings';
-import { getPackage } from '@/lib/packages';
+import { PACKAGE_CODES, getPackage } from '@/lib/packages';
 import { appBaseUrl, advertisementPublicUrl } from '@/lib/public-url';
 
 export const runtime = 'nodejs';
@@ -15,7 +15,7 @@ const schema = z.object({
   businessName: z.string().max(60).optional(),
   title: z.string().max(200).default(''),
   message: z.string().max(2000).default(''),
-  packageCode: z.enum(['small', 'medium', 'mega']).optional(),
+  packageCode: z.enum(PACKAGE_CODES).optional(),
   advertisementId: z.string().uuid().optional(),
 });
 

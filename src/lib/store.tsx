@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import type { Ad, AdInput, AppNotification, DashboardStats, Profile, Review, UserPreferences } from '@/lib/types';
+import type { PackageCode } from '@/lib/packages';
 
 type Store = {
   loggedIn: boolean;
@@ -28,7 +29,7 @@ type Store = {
   adAction: (id: string, action: 'submit' | 'pause' | 'resume') => Promise<Ad>;
   startPayment: (
     id: string,
-    packageCode?: 'small' | 'medium' | 'mega',
+    packageCode?: PackageCode,
   ) => Promise<{ authorizationUrl: string; reference: string }>;
   updateProfile: (input: Record<string, unknown>) => Promise<void>;
   replyReview: (id: string, reply: string) => Promise<void>;
@@ -223,7 +224,7 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
     return data.ad;
   }, [settleStats]);
 
-  const startPayment = useCallback(async (id: string, packageCode?: 'small' | 'medium' | 'mega') => {
+  const startPayment = useCallback(async (id: string, packageCode?: PackageCode) => {
     const data = await api<{
       payment: { authorizationUrl: string; reference: string; amount: number; currency: string };
     }>('/api/payments/initialize', {

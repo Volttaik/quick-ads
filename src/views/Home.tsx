@@ -7,7 +7,7 @@ import { ArrowRight, Upload, Send, BarChart3, Check, MessageCircle, Users, Zap, 
 import Logo from '@/components/Logo';
 import SiteHeader from '@/components/SiteHeader';
 import { PackageArt } from '@/components/PackageArt';
-import { PACKAGES, formatNaira } from '@/lib/packages';
+import { PACKAGES, formatMessages, formatNaira } from '@/lib/packages';
 
 const links = [['How it works', '#how'], ['Features', '#features'], ['Pricing', '#pricing']];
 const rise = { initial: { opacity: 0, y: 16 }, whileInView: { opacity: 1, y: 0 }, viewport: { once: true, margin: '-60px' }, transition: { duration: 0.5, ease: 'easeOut' as const } };
@@ -106,30 +106,39 @@ function Features() {
 function Pricing() {
   return (
     <section id="pricing" className="mx-auto max-w-7xl px-6 py-24">
-      <motion.div {...rise} className="text-center"><p className="text-sm font-medium text-primary">Pricing</p><h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">One payment per campaign</h2><p className="mt-3 text-default-500">Choose a package, pay once with Paystack and Quick Ads distributes your advertisement. No subscription and no automatic renewal.</p></motion.div>
-      <div className="mt-12 grid gap-5 md:grid-cols-3">
+      <motion.div {...rise} className="text-center">
+        <p className="text-sm font-medium text-primary">Pricing</p>
+        <h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Simple, tiered pricing</h2>
+        <p className="mx-auto mt-3 max-w-2xl text-default-500">
+          100 messages cost ₦1,000, and every additional 100 messages cost another ₦1,000. Choose a package, pay once with
+          Paystack and Quick Ads distributes your advertisement. No subscription and no automatic renewal.
+        </p>
+      </motion.div>
+      <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {PACKAGES.map((p, i) => (
-          <motion.div key={p.code} {...rise} transition={{ ...rise.transition, delay: i * 0.08 }}>
-            <Card shadow="sm" className={`relative h-full overflow-hidden border ${p.code === 'medium' ? 'border-primary ring-1 ring-primary' : 'border-default-200'}`}>
-              <PackageArt code={p.code} />
-              <CardBody className="relative z-10 gap-0 p-7">
-                <div className="flex items-center justify-between"><p className="font-semibold">{p.name}</p>{p.code === 'medium' && <Chip size="sm" color="primary" variant="flat">Popular</Chip>}</div>
-                <p className="mt-4 text-4xl font-semibold tracking-tight">{formatNaira(p.price)}</p>
-                <p className="text-sm font-medium text-primary">{p.targetReach}+ reach target</p>
-                <p className="text-xs text-default-500">Distributed gradually over {p.durationDays} days</p>
-                <p className="mt-2 text-sm text-default-500">{p.summary}</p>
-                <ul className="mt-6 flex-1 space-y-2.5 text-sm">
+          <motion.div key={p.code} {...rise} transition={{ ...rise.transition, delay: (i % 5) * 0.05 }}>
+            <Card shadow="sm" className={`relative flex h-full flex-col overflow-hidden border ${p.code === 'plus' ? 'border-primary ring-1 ring-primary' : 'border-default-200'}`}>
+              <div className="relative h-24 shrink-0 overflow-hidden border-b border-default-100">
+                <PackageArt code={p.code} />
+              </div>
+              <CardBody className="relative z-10 flex flex-1 flex-col gap-0 p-5">
+                <div className="flex items-center justify-between gap-2"><p className="font-semibold">{p.name}</p>{p.code === 'plus' && <Chip size="sm" color="primary" variant="flat">Popular</Chip>}</div>
+                <p className="mt-3 text-3xl font-semibold tracking-tight">{formatNaira(p.price)}</p>
+                <p className="text-sm font-medium text-primary">{formatMessages(p.messages)} messages</p>
+                <p className="text-xs text-default-500">Distributed over {p.durationDays} days</p>
+                <p className="mt-2 text-xs leading-relaxed text-default-500">{p.summary}</p>
+                <ul className="mt-5 flex-1 space-y-2 text-xs">
                   {['One advertisement campaign', `${p.durationDays}-day scheduled distribution`, 'Daily delivery reporting in your dashboard'].map((feature) => (
-                    <li key={feature} className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" />{feature}</li>
+                    <li key={feature} className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary" />{feature}</li>
                   ))}
                 </ul>
-                <Button as={Link} href="/register" color={p.code === 'medium' ? 'primary' : 'default'} variant={p.code === 'medium' ? 'solid' : 'bordered'} className="mt-8 font-medium">Choose {p.name}</Button>
+                <Button as={Link} href="/register" color={p.code === 'plus' ? 'primary' : 'default'} variant={p.code === 'plus' ? 'solid' : 'bordered'} size="sm" className="mt-6 font-medium">Choose {p.name}</Button>
               </CardBody>
             </Card>
           </motion.div>
         ))}
       </div>
-      <p className="mt-6 text-center text-xs text-default-500">Reach figures are advertising targets based on the number of unique recipients the service can message. They are not guaranteed views.</p>
+      <p className="mt-6 text-center text-xs text-default-500">Message quantities are advertising targets, not guaranteed views or deliveries.</p>
     </section>
   );
 }

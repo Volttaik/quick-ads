@@ -6,7 +6,8 @@ import { useRouter } from 'next/navigation';
 import { AlertTriangle, Search, Plus, MoreHorizontal, Megaphone, BarChart3 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Pagination, Select, SelectItem, Tab, Table, TableBody, TableCell, TableColumn, TableHeader, TableRow, Tabs } from '@heroui/react';
-import { PageHeader, StatusChip, Thumb } from '@/components/ui';
+import { FadeIn, PageHeader, StatusChip, Thumb } from '@/components/ui';
+import { formatMessages } from '@/lib/packages';
 import { CampaignReport } from '@/components/CampaignReport';
 import { useStore } from '@/lib/store';
 import type { Ad } from '@/lib/types';
@@ -15,6 +16,15 @@ const PER = 6;
 const TABS = ['all', 'awaiting_payment', 'pending', 'processing', 'published', 'paused', 'failed', 'cancelled'];
 const tabLabel = (value: string) =>
   value === 'all' ? 'All' : value === 'awaiting_payment' ? 'Awaiting payment' : value[0].toUpperCase() + value.slice(1);
+
+const submittedLabel = (ad: Ad) =>
+  ad.submittedAt
+    ? new Date(ad.submittedAt).toLocaleDateString()
+    : ad.paymentStatus === 'successful'
+      ? 'Queued'
+      : ad.package
+        ? 'Awaiting payment'
+        : 'Draft';
 
 export default function MyAds() {
   const { ads, adAction, deleteAd, loading, adsLoaded, loadError, refresh } = useStore();
@@ -115,16 +125,16 @@ export default function MyAds() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow="My ads" title="Your submissions" subtitle={`${ads.length} campaigns · choose a package and pay once per advertisement`}
+      <PageHeader eyebrow="My ads" title="Your submissions" subtitle={`${ads.length} campaign${ads.length === 1 ? '' : 's'} · choose a package and pay once per advertisement`}
         image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/3mHjbPu4SNAhZ3m5uJnYh1/img_VkMnY2Jeu_uD07py.jpg" alt="Character giving thumbs up" />}
         actions={<Button as={Link} href="/app/create" color="primary" size="sm" startContent={<Plus className="h-4 w-4" />} className="font-medium">New advertisement</Button>} />
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <Tabs selectedKey={tab} onSelectionChange={(key) => { setTab(String(key)); setPage(1); }} size="sm" className="overflow-x-auto">
+        <Tabs selectedKey={tab} onSelectionChange={(key) => { setTab(String(key)); setPage(1); }} size="sm" className="no-scrollbar max-w-full overflow-x-auto">
           {TABS.map((value) => <Tab key={value} title={tabLabel(value)} />)}
         </Tabs>
-        <div className="flex gap-2">
-          <Input size="sm" variant="bordered" placeholder="Search advertisements" value={query} onValueChange={(value) => { setQuery(value); setPage(1); }} startContent={<Search className="h-4 w-4 text-default-400" />} className="w-56" />
-          <Select size="sm" variant="bordered" aria-label="Sort advertisements" disallowEmptySelection selectedKeys={[sort]} onSelectionChange={(keys) => { const next = Array.from(keys)[0]; if (next) setSort(String(next)); setPage(1); }} className="w-32">
+        <div className="flex flex-wrap gap-2">
+          <Input size="sm" variant="bordered" placeholder="Search advertisements" value={query} onValueChange={(value) => { setQuery(value); setPage(1); }} startContent={<Search className="h-4 w-4 text-default-400" />} className="w-full sm:w-56" />
+          <Select size="sm" variant="bordered" aria-label="Sort advertisements" disallowEmptySelection selectedKeys={[sort]} onSelectionChange={(keys) => { const next = Array.from(keys)[0]; if (next) setSort(String(next)); setPage(1); }} className="w-36">
             <SelectItem key="newest">Newest</SelectItem>
             <SelectItem key="oldest">Oldest</SelectItem>
           </Select>
@@ -153,7 +163,76 @@ export default function MyAds() {
           <Button as={Link} href="/app/create" color="primary" size="sm" className="font-medium" startContent={<Plus className="h-4 w-4" />}>New advertisement</Button>
         </div>
       ) : (
+        <FadeIn>
         <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3 md:hidden">
+          {shown.map((ad) => (
+            <div
+              key={ad.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => router.push(`/app/ads/${ad.id}`)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  router.push(`/app/ads/${ad.id}`);
+                }
+              }}
+              className="rounded-large border border-default-200 bg-background p-4 shadow-sm transition-colors hover:bg-default-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <div className="flex items-start gap-3">
+                <Thumb ad={ad} className="h-11 w-11 shrink-0 rounded-medium" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium">{ad.title}</p>
+                  <p className="line-clamp-2 text-xs text-default-500">{ad.message}</p>
+                </div>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <StatusChip status={ad.submissionStatus} paused={ad.paused} />
+                <div onClick={(event) => event.stopPropagation()} className="flex shrink-0 items-center gap-1">
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant={expanded.has(ad.id) ? 'flat' : 'light'}
+                    color={expanded.has(ad.id) ? 'primary' : 'default'}
+                    aria-label={expanded.has(ad.id) ? 'Hide campaign report' : 'View campaign report'}
+                    onPress={() => toggleExpanded(ad.id)}
+                  >
+                    <BarChart3 className="h-4 w-4" />
+                  </Button>
+                  <Dropdown placement="bottom-end"><DropdownTrigger><Button isIconOnly size="sm" variant="light" aria-label="Actions" isLoading={busy === ad.id}><MoreHorizontal className="h-4 w-4" /></Button></DropdownTrigger>
+                    <DropdownMenu aria-label="Advertisement actions" onAction={(key) => void act(ad, String(key))}>
+                      <DropdownItem key="view">View details</DropdownItem>
+                      <DropdownItem key="edit" isDisabled={ad.submissionStatus === 'cancelled'}>Edit</DropdownItem>
+                      {ad.paused ? (
+                        <DropdownItem key="resume" isDisabled={ad.submissionStatus === 'cancelled'}>Resume</DropdownItem>
+                      ) : (
+                        <DropdownItem key="pause" isDisabled={!['pending', 'processing', 'published'].includes(ad.submissionStatus)}>Pause</DropdownItem>
+                      )}
+                      <DropdownItem key="delete" color="danger" className="text-danger" isDisabled={ad.submissionStatus === 'cancelled'}>Delete</DropdownItem>
+                    </DropdownMenu>
+                  </Dropdown>
+                </div>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-default-500">
+                <span>{submittedLabel(ad)}</span>
+                {ad.package && <span>{ad.package.name} · {formatMessages(ad.package.targetReach)} messages</span>}
+              </div>
+              {ad.campaign && ad.campaign.targetReach > 0 && (
+                <div className="mt-3 flex flex-col gap-1.5">
+                  <span className="h-1.5 w-full overflow-hidden rounded-full bg-default-100">
+                    <span className="block h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${Math.max(2, Math.min(100, ad.campaign.progress))}%` }} />
+                  </span>
+                  <span className="text-[11px] text-default-500">
+                    {formatMessages(ad.campaign.uniqueReached)} / {formatMessages(ad.campaign.targetReach)} recipients · {ad.sentToday} today
+                  </span>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {pages > 1 && <div className="flex justify-center md:hidden"><Pagination size="sm" page={currentPage} total={pages} onChange={setPage} color="primary" /></div>}
+        <div className="hidden md:block">
         <Table aria-label="Advertisements" removeWrapper={false} shadow="sm" classNames={{ wrapper: 'border border-default-200 p-0', th: 'bg-default-50 first:pl-5', td: 'first:pl-5 py-3' }}
           bottomContent={pages > 1 ? <div className="flex justify-center pb-3"><Pagination size="sm" page={currentPage} total={pages} onChange={setPage} color="primary" /></div> : null}>
           <TableHeader>
@@ -163,11 +242,25 @@ export default function MyAds() {
             {shown.map((ad) => (
               <TableRow key={ad.id} className="cursor-pointer hover:bg-default-50" onClick={() => router.push(`/app/ads/${ad.id}`)}>
                   <TableCell><div className="flex items-center gap-3"><Thumb ad={ad} className="h-11 w-11 shrink-0 rounded-medium" /><div className="min-w-0"><p className="truncate font-medium">{ad.title}</p><p className="truncate text-xs text-default-500">{ad.message}</p></div></div></TableCell>
-                  <TableCell className="hidden text-sm text-default-500 md:table-cell">{ad.submittedAt ? new Date(ad.submittedAt).toLocaleDateString() : ad.package ? 'Awaiting payment' : 'Draft'}</TableCell>
+                  <TableCell className="hidden text-sm text-default-500 md:table-cell">{submittedLabel(ad)}</TableCell>
                   <TableCell className="hidden text-sm text-default-500 md:table-cell">
-                    {ad.campaign && ad.campaign.targetReach > 0
-                      ? `${ad.package?.name || 'Campaign'} · ${ad.campaign.uniqueReached}/${ad.campaign.targetReach} · ${ad.sentToday} today`
-                      : ad.package ? `${ad.package.name} · ${ad.sentCount} sent` : ad.sentCount ? `${ad.sentCount} sent` : '—'}
+                    {ad.campaign && ad.campaign.targetReach > 0 ? (
+                      <div className="flex max-w-[210px] flex-col gap-1">
+                        <span className="truncate text-xs font-medium text-foreground">{ad.package?.name || 'Campaign'}</span>
+                        <span className="h-1.5 w-36 overflow-hidden rounded-full bg-default-100">
+                          <span className="block h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${Math.max(2, Math.min(100, ad.campaign.progress))}%` }} />
+                        </span>
+                        <span className="text-[11px]">
+                          {formatMessages(ad.campaign.uniqueReached)} / {formatMessages(ad.campaign.targetReach)} recipients · {ad.sentToday} today
+                        </span>
+                      </div>
+                    ) : ad.package ? (
+                      `${ad.package.name} · ${ad.sentCount} sent`
+                    ) : ad.sentCount ? (
+                      `${ad.sentCount} sent`
+                    ) : (
+                      'No distribution yet'
+                    )}
                   </TableCell>
                   <TableCell><StatusChip status={ad.submissionStatus} paused={ad.paused} /></TableCell>
                   <TableCell>
@@ -200,6 +293,7 @@ export default function MyAds() {
             ))}
           </TableBody>
         </Table>
+        </div>
         {expandedAds.map((ad) => (
           <div key={ad.id} className="rounded-large border border-default-200 bg-background p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-2">
@@ -210,6 +304,7 @@ export default function MyAds() {
           </div>
         ))}
         </div>
+        </FadeIn>
       )}
 
       <Modal isOpen={!!deleting} onOpenChange={(open) => !open && setDeleting(null)} size="sm">

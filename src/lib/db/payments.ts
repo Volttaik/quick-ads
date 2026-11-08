@@ -6,9 +6,12 @@ import { createNotification } from '@/lib/db/notifications';
 import {
   CURRENCY,
   amountKobo,
+  getCurrentPackage,
   getPackage,
   packageSnapshot,
+  resolvePackageForOrder,
   type AdvertisingPackage,
+  type LegacyPackageCode,
   type PackageCode,
 } from '@/lib/packages';
 import {
@@ -27,7 +30,7 @@ export type OrderRow = {
   id: string;
   advertisement_id: string;
   owner_id: string;
-  package_code: PackageCode;
+  package_code: PackageCode | LegacyPackageCode;
   package_name: string;
   amount_kobo: number;
   currency: string;
@@ -225,12 +228,13 @@ export async function startPayment(input: {
     throw new ApiError(409, 'This advertisement has already been submitted.');
   }
 
-  const requested = input.packageCode ? getPackage(input.packageCode) : null;
+  const requested = input.packageCode ? getCurrentPackage(input.packageCode) : null;
   if (input.packageCode && !requested) {
     throw new ApiError(422, 'Choose a valid advertising package.');
   }
+  // Retired packages are repriced from the live catalogue before payment.
   const packageFromOrder = existing
-    ? getPackage(existing.package_code)
+    ? resolvePackageForOrder(existing.package_code)
     : null;
   const selected = requested || packageFromOrder;
   if (!selected) throw new ApiError(422, 'Choose an advertising package before paying.');

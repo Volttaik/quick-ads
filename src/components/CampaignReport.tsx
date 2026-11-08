@@ -165,7 +165,7 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
                   <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, progress)}%` }} />
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-default-500">
-                  <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{report.campaign.startsAt ? new Date(report.campaign.startsAt).toLocaleDateString() : '—'} – {report.campaign.endsAt ? new Date(report.campaign.endsAt).toLocaleDateString() : '—'}</span>
+                  <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{report.campaign.startsAt ? new Date(report.campaign.startsAt).toLocaleDateString() : 'Not started'} to {report.campaign.endsAt ? new Date(report.campaign.endsAt).toLocaleDateString() : 'no end date'}</span>
                   <span className="flex items-center gap-1"><MessageSquare className="h-3.5 w-3.5" />{report.packageName || 'Legacy campaign'}</span>
                   <span className="flex items-center gap-1"><MousePointerClick className="h-3.5 w-3.5" />{compact(report.clicks)} clicks</span>
                   <span className="flex items-center gap-1"><Users className="h-3.5 w-3.5" />{compact(report.eligibleRemaining)} eligible now</span>

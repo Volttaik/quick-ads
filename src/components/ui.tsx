@@ -71,7 +71,15 @@ export function AdCard({ ad }: { ad: Ad }) {
           <p className="truncate font-medium">{ad.title}</p>
           <p className="line-clamp-2 text-sm text-default-500">{ad.message}</p>
           {ad.campaign && ad.campaign.targetReach > 0 && (
-            <p className="text-xs text-default-500">{compact(ad.campaign.uniqueReached)} / {compact(ad.campaign.targetReach)} recipients · {compact(ad.sentToday)} today</p>
+            <div className="mt-1">
+              <div className="flex items-center justify-between text-[11px] text-default-500">
+                <span>{compact(ad.campaign.uniqueReached)} / {compact(ad.campaign.targetReach)} recipients</span>
+                <span>{ad.campaign.progress}%</span>
+              </div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-default-100">
+                <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${Math.max(2, Math.min(100, ad.campaign.progress))}%` }} />
+              </div>
+            </div>
           )}
           <div className="mt-2 flex gap-4 text-xs text-default-500">
             <span className="flex items-center gap-1"><Send className="h-3.5 w-3.5" />{compact(ad.sentCount)} sent</span>

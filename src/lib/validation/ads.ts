@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PACKAGE_CODES } from '@/lib/packages';
 
 const optionalUrl = z
   .union([z.string().trim().url('Enter a valid URL'), z.literal('')])
@@ -41,7 +42,7 @@ export const adInputSchema = z.object({
   facebookUrl: optionalUrl,
   otherSocialUrl: optionalUrl,
   media: image.optional(),
-  packageCode: z.enum(['small', 'medium', 'mega']).optional(),
+  packageCode: z.enum(PACKAGE_CODES).optional(),
   draft: z.boolean().optional(),
   freeAdStandingId: z.string().uuid().optional(),
 });
