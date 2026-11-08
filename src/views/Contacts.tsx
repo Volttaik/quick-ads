@@ -16,7 +16,6 @@ import {
 import { toast } from 'sonner';
 import { Button, Chip, Input } from '@heroui/react';
 import { PageHeader, Panel } from '@/components/ui';
-import NetworkGlobe from '@/components/NetworkGlobe';
 import { parseContactFile } from '@/lib/contacts/parse';
 import { displayPhone, normalizePhone } from '@/lib/sms/phone';
 
@@ -303,7 +302,14 @@ export default function Contacts() {
 
       <Panel className="overflow-hidden">
         <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-center">
-          <NetworkGlobe className="shrink-0" />
+          <div className="relative shrink-0">
+            <div className="absolute inset-0 rounded-full bg-orange-500/20 blur-2xl" aria-hidden />
+            <img
+              src="/logo.png"
+              alt="Quick Ads"
+              className="relative h-36 w-36 rounded-full border border-orange-200/80 object-cover shadow-lg shadow-orange-500/10 sm:h-44 sm:w-44 dark:border-orange-500/30"
+            />
+          </div>
           <div className="flex min-w-0 flex-1 flex-col gap-3 text-center sm:text-left">
             <div>
               <p className="text-4xl font-semibold tracking-tight sm:text-5xl">{reachLabel(network.reach)}</p>
