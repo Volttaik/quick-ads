@@ -44,7 +44,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="relative min-h-screen bg-background pb-24 md:pb-10">
       <div className="bg-dots pointer-events-none fixed inset-x-0 top-0 h-[420px] [mask-image:linear-gradient(to_bottom,black,transparent)]" />
-      <header className="sticky top-0 z-40 border-b border-default-200 bg-background/80 backdrop-blur-lg">
+      <header className="sticky top-0 z-40 border-b border-default-200 bg-background/80 backdrop-blur-lg dark:shadow-sm">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-4 md:px-6">
           <Dropdown placement="bottom-start">
             <DropdownTrigger><Button isIconOnly variant="light" size="sm" aria-label="Open menu"><Menu className="h-5 w-5" /></Button></DropdownTrigger>
@@ -96,7 +96,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-default-200 bg-background/90 backdrop-blur-lg md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-default-200 bg-background/90 backdrop-blur-lg dark:shadow-[0_-10px_28px_-18px_rgba(0,0,0,0.9)] md:hidden">
         <div className="mx-auto grid h-16 max-w-md grid-cols-5">
           {primary.map((item) => (
             <Link key={item.href} href={item.href} className={cn('flex flex-col items-center justify-center gap-1 text-[11px]', isActive(pathname, item.href, item.exact) ? 'font-medium text-primary' : 'text-default-500')}>

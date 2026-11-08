@@ -88,6 +88,30 @@
     --sidebar-border: 240 4% 16%;
     --sidebar-ring: 22 89% 53%;
   }
+
+  /*
+    Dark elevation: the palette is unchanged, surfaces are separated by layered
+    shadows and a one-pixel top highlight instead of brighter fills. The light
+    theme keeps the tokens defined in :root above.
+  */
+  .dark {
+    --shadow-sm:
+      0 1px 2px hsl(0 0% 0% / 0.55), 0 2px 6px -2px hsl(0 0% 0% / 0.5),
+      inset 0 1px 0 0 hsl(0 0% 100% / 0.045);
+    --shadow-md:
+      0 2px 4px hsl(0 0% 0% / 0.5), 0 10px 24px -8px hsl(0 0% 0% / 0.6),
+      inset 0 1px 0 0 hsl(0 0% 100% / 0.055);
+    --shadow-lg:
+      0 4px 10px hsl(0 0% 0% / 0.5), 0 20px 44px -14px hsl(0 0% 0% / 0.65),
+      inset 0 1px 0 0 hsl(0 0% 100% / 0.065);
+    --shadow-xl:
+      0 8px 20px hsl(0 0% 0% / 0.5), 0 32px 64px -20px hsl(0 0% 0% / 0.7),
+      inset 0 1px 0 0 hsl(0 0% 100% / 0.07);
+    --shadow-2xl:
+      0 12px 28px hsl(0 0% 0% / 0.55), 0 48px 90px -28px hsl(0 0% 0% / 0.75),
+      inset 0 1px 0 0 hsl(0 0% 100% / 0.08);
+    --shadow: var(--shadow-md);
+  }
 }
 
 @layer base {
@@ -159,6 +183,14 @@
   }
   .no-scrollbar::-webkit-scrollbar {
     display: none;
+  }
+  /*
+    Input containers and triggers sit on top of cards in dark mode; a hairline
+    top highlight keeps them from reading as holes in the surface.
+  */
+  .dark [data-slot='input-wrapper'],
+  .dark [data-slot='trigger'] {
+    box-shadow: inset 0 1px 0 0 hsl(0 0% 100% / 0.04);
   }
 }
 

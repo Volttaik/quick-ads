@@ -475,7 +475,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
       }
 
       if (compensated) {
-        toast.success('Your complimentary advertisement has been submitted.');
+        toast.success('Submitted. The first copy of your advertisement is headed to your phone.');
         router.push(`/app/ads/${ad.id}`);
         return;
       }
@@ -766,7 +766,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
 
               <p className="flex items-start gap-2 text-[11px] leading-relaxed text-default-500">
                 <Film className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-                The first file is the cover. Arrange them in the order they should appear on your public advertisement page — the SMS only carries a short introduction and the link.
+                The first file is the cover. Arrange them in the order they should appear on your public advertisement page — the message only carries a short introduction and the link.
               </p>
             </div>
           </Panel>

@@ -69,7 +69,7 @@ export default function Register() {
   );
 
   return (
-    <AuthShell title="Join 12,000+ sellers" quote="Put your products in front of buyers across Nigeria by SMS — in minutes."
+    <AuthShell title="Join 12,000+ sellers" quote="Put your products in front of buyers across Nigeria through telecommunications services — in minutes."
       image={<img src="https://images.fillout.com/917623/v8v5aazidi/generated-images/oXQwQUNGULqF94AafQKkPy/img_c2YZu8icNwQdvwYJ.jpg" alt="Character signing up on a laptop" />}>
       <h1 className="text-2xl font-semibold tracking-tight">Create your account</h1>
       <p className="mt-1 text-sm text-default-500">Free to join. Pay only when your ads run.</p>

@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { CheckCircle2, AlertTriangle, Clock, CreditCard } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, Clock, CreditCard, Smartphone } from 'lucide-react';
 import { Button, Card, CardBody, Chip } from '@heroui/react';
 import { PageHeader, Panel } from '@/components/ui';
+import { displayPhone } from '@/lib/sms/phone';
+import { useStore } from '@/lib/store';
 
 type Verification = {
   status: 'successful' | 'pending' | 'failed' | 'abandoned';
@@ -18,6 +20,7 @@ type Verification = {
 export default function PaymentsCallback() {
   const params = useSearchParams();
   const reference = params.get('reference') || params.get('trxref') || '';
+  const { profile } = useStore();
   const [state, setState] = useState<'verifying' | 'done' | 'error'>('verifying');
   const [result, setResult] = useState<Verification | null>(null);
   const [message, setMessage] = useState('');
@@ -93,11 +96,20 @@ export default function PaymentsCallback() {
                 {successful
                   ? result.duplicate
                     ? 'A second payment was received, but this campaign was already paid for. No duplicate advertisement or campaign was created.'
-                    : 'Your campaign is queued for SMS distribution. You can follow its progress on the advertisement page.'
+                    : 'Your campaign is queued for distribution. You can follow its progress on the advertisement page.'
                   : pending
                     ? 'Paystack has not confirmed this transaction yet. The webhook will update the campaign automatically once it does.'
                     : result.message || 'The payment was not successful. You can retry from the advertisement page without creating a duplicate campaign.'}
               </p>
+              {successful && (
+                <p className="flex items-start gap-1.5 rounded-medium bg-default-50 px-3 py-2 text-xs text-default-600 dark:bg-default-100/40">
+                  <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                  <span>
+                    The first copy is on its way to{' '}
+                    {profile.phone ? displayPhone(profile.phone) : 'your registered number'} — it is complimentary and is never counted against your package.
+                  </span>
+                </p>
+              )}
               <p className="break-all font-mono text-xs text-default-400">Reference: {result.reference}</p>
             </div>
           )}
@@ -117,7 +129,7 @@ export default function PaymentsCallback() {
       </Card>
       <Panel title="What happens next">
         <p className="text-sm text-default-500">
-          A successful payment marks the order as paid and adds the advertisement to the SMS queue once. Sending is automated and reported honestly: reach is measured from unique recipients actually messaged, and delivery only from provider delivery reports.
+          A successful payment marks the order as paid and adds the advertisement to the distribution queue once. Delivery is automated and reported honestly: reach is measured from unique recipients actually messaged, and delivery only from confirmed delivery reports.
         </p>
       </Panel>
     </div>

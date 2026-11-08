@@ -105,19 +105,27 @@ export default function Profile() {
   return (
     <div className="flex flex-col gap-6">
       <Card shadow="sm" className="relative isolate overflow-hidden border border-default-200">
-        <div className="relative z-0 h-52 bg-gradient-to-r from-orange-100 via-orange-50 to-white sm:h-60">
-          {/* The character keeps its natural aspect ratio inside a taller
-              banner and is anchored to the floor, so the head is never cropped.
-              max-width prevents the image from overflowing narrow screens. */}
+        {/* Banner and avatar are separate stacking layers on purpose: the banner
+            stays at the back (z-0) and the photo sits above it (z-20), so the
+            photo is never covered when the two overlap. */}
+        <div className="relative z-0 h-44 overflow-hidden sm:h-56">
+          <div className="absolute inset-0 bg-gradient-to-r from-orange-100 via-orange-50 to-white dark:from-orange-950/40 dark:via-orange-950/20 dark:to-transparent" />
+          {/* Keeps its aspect ratio, anchored to the floor so the head is never
+              cropped, and stays clear of the photo on narrow screens. */}
           <img
             src="https://images.fillout.com/917623/v8v5aazidi/generated-images/u5QtZVY3sGffBcnFG3LWLa/img_U9JzLwVR9t3BF0fd.jpg"
             alt=""
-            className="character absolute bottom-0 right-3 h-full max-w-[62%] object-contain object-right-bottom sm:right-8 sm:max-w-[55%]"
+            onError={(event) => {
+              event.currentTarget.style.display = 'none';
+            }}
+            className="character pointer-events-none absolute bottom-0 right-3 z-0 h-full max-w-[55%] object-contain object-right-bottom sm:right-8 sm:max-w-[48%]"
           />
         </div>
-        <CardBody className="relative z-10 flex flex-col gap-4 px-6 pb-6 md:flex-row md:items-end">
-          <label className="relative z-20 -mt-14 w-fit cursor-pointer">
-            <span className="block h-28 w-28 overflow-hidden rounded-large border-4 border-background bg-orange-50">
+        {/* A plain div, not CardBody: HeroUI's body sets overflow, which clips the
+            photo where it intentionally rises into the banner. */}
+        <div className="relative z-10 flex flex-col gap-4 px-5 pb-6 sm:px-6 md:flex-row md:items-end md:gap-6">
+          <label className="relative z-20 -mt-16 block w-fit shrink-0 cursor-pointer sm:-mt-[4.5rem]">
+            <span className="block h-28 w-28 overflow-hidden rounded-large border-4 border-background bg-orange-50 shadow-sm sm:h-32 sm:w-32">
               {form.avatar ? (
                 <img src={form.avatar} alt={form.name} className="h-full w-full object-cover object-top" />
               ) : (
@@ -129,10 +137,10 @@ export default function Profile() {
             <span className="absolute bottom-1 right-1 grid h-7 w-7 place-items-center rounded-medium bg-primary text-white">{uploading ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Camera className="h-3.5 w-3.5" />}</span>
             <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={uploading} onChange={(event) => void uploadAvatar(event)} />
           </label>
-          <div className="flex-1"><h1 className="text-2xl font-semibold tracking-tight">{profile.name}</h1><p className="text-sm text-default-500">{profile.business}</p>
+          <div className="min-w-0 flex-1"><h1 className="text-2xl font-semibold tracking-tight">{profile.name}</h1><p className="text-sm text-default-500">{profile.business}</p>
             <div className="mt-2 flex flex-wrap gap-4 text-xs text-default-500"><span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{profile.location || 'No location'}</span><span className="flex items-center gap-1"><Phone className="h-3.5 w-3.5" />{profile.whatsapp || 'No number'}</span><span className="flex items-center gap-1"><Mail className="h-3.5 w-3.5" />{profile.email}</span></div></div>
           <div className="flex gap-8">{[ads.length, ads.filter((ad) => ad.status === 'published').length, reviews.length].map((value, index) => <div key={index}><p className="text-xl font-semibold">{value}</p><p className="text-xs text-default-500">{['Ads', 'Live', 'Reviews'][index]}</p></div>)}</div>
-        </CardBody>
+        </div>
       </Card>
       <Panel title="Profile details">
         <div className="grid gap-5 md:grid-cols-2">{field('name', 'Full name')}{field('business', 'Business name')}{field('email', 'Email')}{field('whatsapp', 'Phone number')}{field('phone', 'Phone')}{field('location', 'Location')}</div>

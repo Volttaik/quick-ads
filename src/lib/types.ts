@@ -342,4 +342,6 @@ export type UserPreferences = {
   lowBalance: boolean;
   weeklySummary: boolean;
   autoPause: boolean;
+  /** True once the guided tour was finished or skipped on this account. */
+  onboardingCompleted: boolean;
 };

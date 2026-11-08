@@ -225,7 +225,7 @@ export default function Contacts() {
               placeholder={'08030000000,Ada Okafor\n+2348030000000,Chidi'} 
             />
             <Button color="primary" className="w-fit font-medium" startContent={<Upload className="h-4 w-4" />} isLoading={busy} onPress={() => void importCsv()}>Import contacts</Button>
-            <p className="flex items-center gap-1.5 text-xs text-default-500"><ShieldCheck className="h-3.5 w-3.5" />Only import contacts who gave you permission to receive promotional SMS. Every import remains subject to approval.</p>
+            <p className="flex items-center gap-1.5 text-xs text-default-500"><ShieldCheck className="h-3.5 w-3.5" />Only import contacts who gave you permission to receive promotional messages. Every import remains subject to approval.</p>
           </div>
         </Panel>
       </div>

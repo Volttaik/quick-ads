@@ -19,6 +19,10 @@ type Store = {
   notifications: AppNotification[];
   stats: DashboardStats | null;
   preferences: UserPreferences | null;
+  /** True while the guided first-time tour is open. */
+  onboardingOpen: boolean;
+  openOnboarding: () => void;
+  finishOnboarding: (outcome: 'completed' | 'skipped') => Promise<void>;
   refresh: () => Promise<void>;
   refreshAds: () => Promise<void>;
   exploreAds: Ad[];
@@ -86,6 +90,8 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const onboardingChecked = useRef(false);
   const [exploreAds, setExploreAds] = useState<Ad[]>([]);
   const [loading, setLoading] = useState(true);
   const [adsLoaded, setAdsLoaded] = useState(false);
@@ -158,6 +164,29 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // The tour is driven by the account preference, not this browser: it opens
+  // once for a new account, and never again after it is completed or skipped.
+  useEffect(() => {
+    if (onboardingChecked.current || !preferences) return;
+    onboardingChecked.current = true;
+    if (!preferences.onboardingCompleted) setOnboardingOpen(true);
+  }, [preferences]);
+
+  const openOnboarding = useCallback(() => setOnboardingOpen(true), []);
+
+  const finishOnboarding = useCallback(async (outcome: 'completed' | 'skipped') => {
+    setOnboardingOpen(false);
+    try {
+      const data = await api<{ preferences: UserPreferences }>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ onboarding: outcome }),
+      });
+      setPreferences(data.preferences);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save your onboarding progress.');
+    }
+  }, []);
 
   /** Dashboard numbers are a nicety: a failure here must not fail a saved ad. */
   const settleStats = useCallback(async () => {
@@ -296,6 +325,9 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
       markRead,
       markAllRead,
       logout,
+      onboardingOpen,
+      openOnboarding,
+      finishOnboarding,
     }),
     [
       profile,
@@ -321,6 +353,9 @@ export function StoreProvider({ initialUser, children }: { initialUser: Profile;
       markRead,
       markAllRead,
       logout,
+      onboardingOpen,
+      openOnboarding,
+      finishOnboarding,
     ],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

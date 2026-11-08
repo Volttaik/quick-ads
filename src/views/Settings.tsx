@@ -17,7 +17,7 @@ const prefs: { key: keyof UserPreferences; title: string; description: string }[
 ];
 
 export default function SettingsPage() {
-  const { preferences, profile, logout } = useStore();
+  const { preferences, profile, logout, openOnboarding } = useStore();
   const router = useRouter();
   const [values, setValues] = useState<UserPreferences | null>(preferences);
   const [dark, setDark] = useState(false);
@@ -92,6 +92,17 @@ export default function SettingsPage() {
       <Panel title="Appearance">
         <div className="flex items-center justify-between"><div><p className="text-sm font-medium">Dark mode</p><p className="text-sm text-default-500">Use a dark theme across the app</p></div>
           <Switch size="sm" isSelected={dark} onValueChange={setTheme} aria-label="Dark mode" /></div>
+      </Panel>
+      <Panel title="Getting started">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium">Quick Ads tour</p>
+            <p className="text-sm text-default-500">Walk through creating an advertisement, choosing a package and sharing its public page.</p>
+          </div>
+          <Button size="sm" variant="bordered" className="bg-background font-medium" onPress={openOnboarding}>
+            Show the tour
+          </Button>
+        </div>
       </Panel>
       <Panel title="Account" className="border-danger-200">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-medium">Delete account</p><p className="text-sm text-default-500">Permanently removes your advertisements, submission records and account. This cannot be undone.</p></div>

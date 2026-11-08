@@ -50,9 +50,9 @@ export default function Analytics() {
       {loading && !data ? <div className="grid py-24 place-items-center"><Spinner label="Loading analytics…" /></div> : (
         <>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
-            <StatCard icon={<Send />} label="SMS sent" value={compact(data?.totalSent ?? 0)} />
+            <StatCard icon={<Send />} label="Messages sent" value={compact(data?.totalSent ?? 0)} />
             <StatCard icon={<CheckCircle2 />} label="Delivered" value={compact(data?.totalDelivered ?? 0)} />
-            <StatCard icon={<AlertTriangle />} label="Failed SMS" value={compact(data?.totalFailed ?? 0)} />
+            <StatCard icon={<AlertTriangle />} label="Failed messages" value={compact(data?.totalFailed ?? 0)} />
             <StatCard icon={<Clock />} label="Campaigns running" value={compact((data?.pending ?? 0) + (data?.processing ?? 0))} />
             <StatCard icon={<MessageSquare />} label="Message pages" value={compact(data?.totalPages ?? 0)} />
             <StatCard icon={<Gauge />} label="Delivery rate" value={`${data?.deliveryRate ?? 0}%`} />
@@ -68,7 +68,7 @@ export default function Analytics() {
               </> : <div className="grid h-[200px] place-items-center text-sm text-default-500">Nothing submitted yet.</div>}
             </Panel>
           </div>
-          <Panel title="Top campaigns by SMS reach">
+          <Panel title="Top campaigns by message reach">
             {data?.topAds.length ? <div className="flex flex-col divide-y divide-default-100">
               {data.topAds.map((item, index) => {
                 const ad = ads.find((candidate) => candidate.id === item.id);
@@ -81,7 +81,7 @@ export default function Analytics() {
                   </button>
                 );
               })}
-            </div> : <p className="py-8 text-center text-sm text-default-500">No SMS activity in this period.</p>}
+            </div> : <p className="py-8 text-center text-sm text-default-500">No delivery activity in this period.</p>}
           </Panel>
         </>
       )}

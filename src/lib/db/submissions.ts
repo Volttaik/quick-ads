@@ -8,6 +8,11 @@ import { getSmsSettings } from '@/lib/db/sms-settings';
 import { getSmsProvider, SmsProviderError } from '@/lib/sms/provider';
 import { classifyDeliveryStatus } from '@/lib/sms/bulksms';
 import { composeAdvertisementSms, prepareSmsText } from '@/lib/sms/segments';
+import {
+  advanceAdvertiserPreview,
+  ensureAdvertiserPreview,
+  recoverStaleAdvertiserPreviews,
+} from '@/lib/db/preview-sms';
 import { displayPhone } from '@/lib/sms/phone';
 import { publicAdvertisementUrl } from '@/lib/public-url';
 import type { SubmissionStatus, SubmissionSummary } from '@/lib/types';
@@ -635,6 +640,7 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
   const now = isoNow();
   await releaseExpiredLeases(now);
   await recoverStaleMessages(now);
+  await recoverStaleAdvertiserPreviews();
   await expireEndedCampaigns(now);
 
   if (!settings.senderId) {
@@ -684,8 +690,32 @@ export async function runSmsDispatch(options: { maxMessages?: number; callbackUr
       continue;
     }
 
-    const prepared = prepareSmsText(smsBody(campaign, settings.senderId));
+    const body = smsBody(campaign, settings.senderId);
+    const prepared = prepareSmsText(body);
     const estimatedCost = prepared.segments.pages * settings.costPerPageKobo;
+
+    // The advertiser gets the first copy of the campaign — free, and outside the
+    // purchased quantity — and the audience is only enqueued once the provider
+    // accepts it. A failed preview holds the campaign for a later retry.
+    const preview = await ensureAdvertiserPreview({
+      submissionId: campaign.submission_id,
+      advertisementId: campaign.advertisement_id,
+      userId: campaign.owner_id,
+    });
+    const previewReady = await advanceAdvertiserPreview({
+      preview,
+      body: prepared.text,
+      senderId: settings.senderId,
+      callbackUrl: options.callbackUrl || '',
+    });
+    if (!previewReady) {
+      await run(
+        `UPDATE advertisement_submissions SET status = 'pending', available_at = ?, updated_at = ?
+          WHERE id = ? AND status IN ('pending','processing')`,
+        [new Date(Date.now() + 5 * 60_000).toISOString(), isoNow(), campaign.submission_id],
+      );
+      continue;
+    }
 
     for (let batch = 0; batch < maxBatches; batch++) {
       if (processed >= maxTotal || processed >= capacityStart || stopReason || dailySlots <= 0) break;

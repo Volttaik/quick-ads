@@ -10,6 +10,7 @@ import {
   rateLimit,
 } from '@/lib/api';
 import { getSessionUser } from '@/lib/auth/session';
+import { requireDeliverablePhone } from '@/lib/db/launch-guard';
 import { startPayment } from '@/lib/db/payments';
 import { PACKAGE_CODES } from '@/lib/packages';
 
@@ -27,6 +28,8 @@ export async function POST(request: NextRequest) {
     assertSameOrigin(request);
     const user = await getSessionUser();
     if (!user) throw new ApiError(401, 'Sign in to pay for this campaign.');
+    // Checked before checkout so nobody pays for a campaign that cannot launch.
+    await requireDeliverablePhone(user.id);
     rateLimit(clientKey(request, 'payments'), 20, 10 * 60 * 1000);
 
     const input = await parseBody(request, schema);

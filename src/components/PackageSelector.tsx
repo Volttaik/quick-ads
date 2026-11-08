@@ -147,7 +147,7 @@ export function PackageSelector({
                 whileTap={disabled || reduceMotion ? undefined : { scale: 0.985 }}
                 transition={{ duration: 0.18, ease: 'easeOut' }}
                 className={cn(
-                  'package-surface group relative w-[164px] shrink-0 snap-start overflow-hidden rounded-large border text-left transition-[border-color,box-shadow] duration-200 sm:w-[178px]',
+                  'package-surface group relative w-[164px] shrink-0 snap-start overflow-hidden rounded-large border text-left transition-[border-color,box-shadow] duration-200 dark:shadow-sm sm:w-[178px]',
                   active
                     ? 'border-primary shadow-md ring-2 ring-primary/20'
                     : 'border-default-200 hover:border-primary/45 hover:shadow-sm',
