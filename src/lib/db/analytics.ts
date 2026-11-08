@@ -39,14 +39,14 @@ export async function getOwnerAnalytics(ownerId: string, days: number): Promise<
       COALESCE(SUM(m.pages), 0) AS pages,
       COALESCE(SUM(m.cost_kobo), 0) AS cost_kobo
      FROM sms_messages m JOIN advertisements a ON a.id = m.advertisement_id
-    WHERE a.owner_id = ? AND m.created_at >= ?`,
+    WHERE a.owner_id = ? AND a.archived_at IS NULL AND m.created_at >= ?`,
     [ownerId, since.toISOString()],
   );
 
   const perAd = await all<{ advertisement_id: string; sent: number }>(
     `SELECT m.advertisement_id, COUNT(*) AS sent
        FROM sms_messages m JOIN advertisements a ON a.id = m.advertisement_id
-      WHERE a.owner_id = ? AND m.created_at >= ? AND m.status IN ('submitted','accepted','delivered')
+      WHERE a.owner_id = ? AND a.archived_at IS NULL AND m.created_at >= ? AND m.status IN ('submitted','accepted','delivered')
       GROUP BY m.advertisement_id`,
     [ownerId, since.toISOString()],
   );
@@ -60,7 +60,7 @@ export async function getOwnerAnalytics(ownerId: string, days: number): Promise<
   }>(
     `SELECT a.id, a.title, s.status, s.submitted_at
        FROM advertisement_submissions s JOIN advertisements a ON a.id = s.advertisement_id
-      WHERE a.owner_id = ? AND s.submitted_at >= ?
+      WHERE a.owner_id = ? AND a.archived_at IS NULL AND s.submitted_at >= ?
       ORDER BY s.submitted_at ASC`,
     [ownerId, since.toISOString()],
   );

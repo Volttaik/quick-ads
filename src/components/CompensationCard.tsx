@@ -51,22 +51,42 @@ export default function CompensationCard() {
 
   if (!summary) return null;
 
-  const available = summary.available;
+  const availableList = summary.availableStandings?.length
+    ? summary.availableStandings
+    : summary.available
+      ? [summary.available]
+      : [];
   const redeemed = summary.redeemed;
 
-  if (available) {
+  if (availableList.length > 0) {
     return (
-      <div className="flex flex-col gap-3 rounded-large border border-success-200 bg-success-50 px-4 py-4 sm:flex-row sm:items-center">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white text-success-600 shadow-sm"><Gift className="h-5 w-5" /></span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-success-800">Your complimentary placement is ready</p>
-          <p className="text-sm text-success-700">
-            One free advertisement ({available.packageName}, {available.targetReach}+ reach target over {available.durationDays} days) is available. It is used when you submit the replacement advertisement.
-          </p>
+      <div className="rounded-large border border-success-200 bg-success-50 px-4 py-4">
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white text-success-600 shadow-sm"><Gift className="h-5 w-5" /></span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-success-800">
+              {availableList.length === 1 ? 'Your paid campaign credit is ready' : `${availableList.length} paid campaign credits are ready`}
+            </p>
+            <p className="text-sm text-success-700">
+              Each complimentary placement matches a package you paid for. Choose one to create its replacement without paying again.
+            </p>
+          </div>
         </div>
-        <Button as={Link} href={`/app/create?standing=${available.id}`} color="success" size="sm" className="shrink-0 font-medium">
-          Create free advertisement
-        </Button>
+        <div className="mt-3 flex flex-col divide-y divide-success-200/70 border-t border-success-200/70">
+          {availableList.map((credit) => (
+            <div key={credit.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-success-900">{credit.packageName}</p>
+                <p className="text-xs text-success-700">
+                  {credit.targetReach} recipient target · {credit.durationDays} days · no payment required
+                </p>
+              </div>
+              <Button as={Link} href={`/app/create?standing=${credit.id}`} color="success" size="sm" variant="flat" className="shrink-0 bg-white font-medium">
+                Use this credit
+              </Button>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -78,7 +98,7 @@ export default function CompensationCard() {
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">A complimentary advertisement is available to you</p>
           <p className="text-sm text-default-600">
-            {summary.message || 'Your previous advertisement was affected by our platform disruption. You are entitled to one complimentary advertisement placement.'}
+            {summary.message || 'Your previous paid campaign qualifies for a complimentary replacement at the same package level and recipient quantity.'}
           </p>
         </div>
         <Button color="primary" size="sm" className="shrink-0 font-medium" isLoading={busy} onPress={() => void claim()}>
@@ -112,8 +132,8 @@ export default function CompensationCard() {
       <div className="flex items-start gap-3 rounded-large border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
         <div>
-          <p className="font-medium">Your affected purchase is being reviewed</p>
-          <p>{summary.reviewNote || 'We found a purchase with an unclear payment record. Our team will review it before granting compensation.'}</p>
+          <p className="font-medium">Your paid purchase is being reviewed</p>
+          <p>{summary.reviewNote || 'We found a purchase with an unclear payment record. Our team will review it before granting a credit.'}</p>
         </div>
       </div>
     );

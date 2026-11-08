@@ -255,6 +255,9 @@ export type CompensationSummary = {
   eligible: boolean;
   eligibleCount: number;
   available: CompensationStanding | null;
+  /** Every unspent paid-campaign credit, one per qualifying purchase. */
+  availableCount: number;
+  availableStandings: CompensationStanding[];
   redeemed: CompensationStanding | null;
   reviewRequired: boolean;
   reviewNote: string;

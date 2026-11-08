@@ -143,30 +143,34 @@ STOP remains durable in `sms_suppressions` even if the contact row is removed.
 The existing directory (about 2,000+ numbers) is preserved; importing a number
 never implies permission by itself.
 
-## Free Ad Standing compensation
+## Paid-campaign credits and the platform reset
 
-`free_ad_standings` records one complimentary placement for each paid campaign
-that never launched.
+Migration `017_legacy_paid_credit_reset.sql` retired the advertisements and
+payments that existed before the SMS relaunch:
 
-Eligibility is decided **on the server** from the payment/campaign records:
+- every old advertisement is archived and disappears from active dashboards,
+  public pages and delivery queues;
+- pending submissions are cancelled and queued messages are skipped;
+- old orders and payments are preserved and stamped `legacy_cleared_at` for
+  audit; pending checkouts are marked abandoned.
 
-1. the order is `successful` with a verified paid timestamp;
-2. exactly one successful payment exists for that order (ambiguous records are
-   flagged for review and never granted);
-3. no message for that advertisement was ever submitted to the provider
-   (`submitted`, `accepted` or `delivered` means it did launch);
-4. the purchase has not already been compensated.
+Each order that was `successful`, had a verified paid timestamp and at least one
+successful payment received **one** `free_ad_standings` credit. The credit
+snapshots the exact package, target reach and duration that was paid for.
+Campaigns that had already delivered receive a credit too; unpaid orders receive
+nothing. This is deliberately paid-only: no verified payment means no credit.
 
-`GET /api/compensation` returns the server-verified status.
-`POST /api/compensation` claims one standing. `original_order_id` is unique, so
-the claim is atomic and a double click cannot grant twice.
+`GET /api/compensation` returns every unspent credit. The dashboard lists each
+one with its package and recipient quantity, so a customer who bought two
+packages can choose which replacement to create. A replacement is created
+through `/app/create?standing=<id>` without another payment. Creating it
+atomically marks the credit `redeemed` and links the replacement through
+`advertisement_orders.free_ad_standing_id`. Original orders and payments are
+never modified.
 
-The dashboard shows the explanation and the **Claim Free Ad Standing** action.
-A claimed standing appears as available; the replacement advertisement is
-created through `/app/create?standing=<id>` without another payment. Creating
-it atomically marks the standing `redeemed` and links the replacement through
-`advertisement_orders.free_ad_standing_id`. The original order, payment and
-pending campaign record are left untouched.
+For any order created after the reset, credits are not issued automatically. A
+manual claim still requires a paid campaign that never launched and exactly one
+successful payment; ambiguous payment records are flagged for review.
 
 ## Security model
 
@@ -267,8 +271,10 @@ Set `QUICK_ADS_TRACKING_SECRET`, then remove `SMS_SERVICE_SECRET`.
 `014_sms_distribution.sql` copied the WhatsApp-era numbers and history into
 `sms_contacts` / `sms_messages` and then dropped the inactive tables.
 `016_landing_pages_and_compensation.sql` adds the advertiser name, public page
-views and the compensation ledger. Both are additive to all accounts, orders,
-payments and delivery records.
+views and the credit ledger. `017_legacy_paid_credit_reset.sql` is the one-time
+paid-campaign reset described above: it archives old advertisements, stops their
+queues and issues credits. It keeps the financial/delivery rows for audit and
+does not touch anything created after the migration runs.
 
 ## Testing
 

@@ -51,14 +51,14 @@ export async function getDashboardStats(ownerId: string): Promise<DashboardStats
         COALESCE(SUM(m.cost_kobo), 0) AS cost_kobo
        FROM sms_messages m
        JOIN advertisements a ON a.id = m.advertisement_id
-      WHERE a.owner_id = ?`,
+      WHERE a.owner_id = ? AND a.archived_at IS NULL`,
       [ownerId],
     ),
     all<{ day: string; submitted: number; published: number }>(
       `SELECT substr(s.submitted_at, 1, 10) AS day, COUNT(*) AS submitted,
         COALESCE(SUM(CASE WHEN s.status = 'published' THEN 1 ELSE 0 END), 0) AS published
        FROM advertisement_submissions s JOIN advertisements a ON a.id = s.advertisement_id
-       WHERE a.owner_id = ? AND s.submitted_at >= ?
+       WHERE a.owner_id = ? AND a.archived_at IS NULL AND s.submitted_at >= ?
        GROUP BY day ORDER BY day ASC`,
       [ownerId, new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10)],
     ),

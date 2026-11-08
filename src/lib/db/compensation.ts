@@ -5,15 +5,20 @@ import { all, isoNow, newId, one, run } from '@/lib/db/client';
 import { getPackage } from '@/lib/packages';
 
 /**
- * Free Ad Standing compensation.
+ * Free Ad Standing credits.
  *
- * A standing is only offered for a paid order that never launched:
+ * The one-time migration 017 granted one credit for every verified paid order
+ * that existed before the platform reset, including campaigns that had already
+ * started delivering. Each credit preserves the exact package, target reach
+ * and duration that was paid for, and only orders with a successful payment
+ * qualify.
+ *
+ * For any later order, a claim still requires a campaign that never launched:
  *   - the order was verified as successful and has a paid timestamp;
  *   - exactly one successful payment is recorded for it;
  *   - no message for that advertisement was ever submitted to the provider;
  *   - the purchase has not already been compensated.
  *
- * Sending to one recipient means the campaign did launch, so it is excluded.
  * Ambiguous payments (multiple successful charges, no verified payment row)
  * are reported for review and are never granted automatically.
  */
@@ -144,27 +149,32 @@ export async function listOwnerStandings(ownerId: string) {
 
 export async function getCompensationSummary(ownerId: string) {
   const [standings, orders] = await Promise.all([listOwnerStandings(ownerId), eligibleOrders(ownerId)]);
-  const available = standings.find((item) => item.status === 'available') || null;
+  const availableStandings = standings.filter((item) => item.status === 'available');
+  const available = availableStandings[0] || null;
   const redeemed = standings.find((item) => item.status === 'redeemed') || null;
   const review = standings.find((item) => item.status === 'review') || null;
   const clean = orders.filter(isClean);
   const ambiguous = orders.filter((item) => !isClean(item));
 
   return {
-    eligible: Boolean(available) || clean.length > 0,
+    eligible: availableStandings.length > 0 || clean.length > 0,
     eligibleCount: clean.length,
     available,
+    availableCount: availableStandings.length,
+    availableStandings,
     redeemed,
     reviewRequired: Boolean(review) || (ambiguous.length > 0 && clean.length === 0),
     reviewNote:
       review?.reviewNote ||
       (ambiguous.length
-        ? 'We found a paid advertisement with an unclear payment record. Our team will review it before granting compensation.'
+        ? 'We found a paid advertisement with an unclear payment record. Our team will review it before granting a credit.'
         : ''),
     message:
-      available || clean.length > 0
-        ? 'Your previous advertisement was affected by our platform disruption. You are entitled to one complimentary advertisement placement.'
-        : '',
+      availableStandings.length > 0
+        ? 'Your previous paid campaign has been credited as a complimentary replacement at the same package level and recipient quantity.'
+        : clean.length > 0
+          ? 'A verified paid campaign qualifies for a complimentary replacement at the same package level and recipient quantity.'
+          : '',
   };
 }
 
@@ -211,7 +221,7 @@ export async function claimFreeAdStanding(ownerId: string) {
       Math.max(0, Number(order.amount_kobo) || 0),
       Math.max(1, Number(order.target_reach) || selectedPackage?.targetReach || 100),
       Math.max(1, Number(order.duration_days) || selectedPackage?.durationDays || 7),
-      'Your previous advertisement was affected by our platform disruption. This complimentary placement replaces it.',
+      'Your previous paid campaign qualifies for a complimentary replacement at the same package level and recipient quantity.',
       now,
       now,
       now,

@@ -15,6 +15,7 @@ const faqs = [
   ['How is messaging priced?', 'Packages are charged once per campaign. A long text message can use more than one page, so the exact page count is shown before you pay. The full advertisement on your public page does not add to the message cost.'],
   ['Can I pause, resume or delete a campaign?', 'You can pause an active campaign at any time and resume it later; messages already processed are never resent. Deleting a campaign stops future delivery and removes it from your list, while your payment and delivery history are kept. Already delivered messages cannot be recalled.'],
   ['How am I charged?', 'Each campaign is paid once through Paystack. A payment only unlocks distribution after the server verifies the transaction. There are no subscriptions or automatic renewals.'],
+  ['Why were my earlier advertisements removed?', 'Advertisements created before the SMS relaunch were retired from the active dashboard. Every account with a verified successful payment received a complimentary placement at the same package level and recipient quantity, including campaigns that had already started. Unpaid orders received no credit. The old payment and delivery records are kept for audit but no longer appear in the active dashboard.'],
 ];
 const supportHref = `mailto:${supportEmail}?subject=${encodeURIComponent('Quick Ads support')}`;
 
