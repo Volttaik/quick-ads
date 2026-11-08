@@ -2,11 +2,13 @@ import { type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { ApiError, assertSameOrigin, errorResponse, json, parseBody } from '@/lib/api';
 import { getSessionUser } from '@/lib/auth/session';
+import { advertisementPublicLink } from '@/lib/db/public-link';
 import { estimateCampaign } from '@/lib/db/submissions';
 import { countEligibleContacts } from '@/lib/db/contacts';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { PACKAGE_CODES, getPackage } from '@/lib/packages';
-import { appBaseUrl, advertisementPublicUrl } from '@/lib/public-url';
+import { appBaseUrl } from '@/lib/public-url';
+import { previewSlug } from '@/lib/slugs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,6 +17,7 @@ const schema = z.object({
   businessName: z.string().max(60).optional(),
   title: z.string().max(200).default(''),
   message: z.string().max(2000).default(''),
+  websiteUrl: z.string().max(300).optional(),
   packageCode: z.enum(PACKAGE_CODES).optional(),
   advertisementId: z.string().uuid().optional(),
 });
@@ -35,13 +38,16 @@ export async function POST(request: NextRequest) {
     const selected = input.packageCode ? getPackage(input.packageCode) : null;
     const recipients = await countEligibleContacts(input.advertisementId);
 
+    // The link is generated the same way it will be on save: the advertiser's
+    // handle plus a slug from the title, so the preview is the real URL shape.
     const adUrl = input.advertisementId
-      ? advertisementPublicUrl(input.advertisementId)
-      : `${appBaseUrl()}/a/00000000-0000-4000-8000-000000000000`;
+      ? await advertisementPublicLink(input.advertisementId)
+      : `${appBaseUrl()}/@${user.username || 'your-business'}/ad/${previewSlug(input.title)}`;
 
     const estimate = estimateCampaign({
       businessName: input.businessName || user.business || user.name,
       adUrl,
+      websiteUrl: input.websiteUrl,
       recipients: selected ? selected.targetReach : recipients,
       priceKobo: selected ? Math.round(selected.price * 100) : 0,
       costPerPageKobo: settings.costPerPageKobo,

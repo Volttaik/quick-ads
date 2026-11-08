@@ -3,6 +3,7 @@ import 'server-only';
 import { createClient, type Client, type InStatement, type Row, type Transaction } from '@libsql/client';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { backfillPublicIds } from '@/lib/db/public-ids';
 
 type DbArgs = Array<string | number | bigint | null | ArrayBuffer | Uint8Array | boolean | Date>;
 
@@ -13,6 +14,14 @@ type DbGlobal = {
 
 const dbGlobal = globalThis as typeof globalThis & { __quickAdsDb?: DbGlobal };
 const state = (dbGlobal.__quickAdsDb ??= {});
+
+/**
+ * Migrations that need more than SQL (slug generation, de-duplication). They
+ * are recorded in the same _migrations table, so each one runs exactly once.
+ */
+const CODE_MIGRATIONS: Array<{ id: string; run: (client: Client) => Promise<void> }> = [
+  { id: '019_public_ad_links_and_media.code', run: backfillPublicIds },
+];
 
 function databaseUrl() {
   const configured = process.env.TURSO_DATABASE_URL?.trim();
@@ -61,6 +70,15 @@ async function migrate() {
     await client.execute({
       sql: 'INSERT OR IGNORE INTO _migrations (id, applied_at) VALUES (?, ?)',
       args: [file, new Date().toISOString()],
+    });
+  }
+
+  for (const migration of CODE_MIGRATIONS) {
+    if (appliedIds.has(migration.id)) continue;
+    await migration.run(client);
+    await client.execute({
+      sql: 'INSERT OR IGNORE INTO _migrations (id, applied_at) VALUES (?, ?)',
+      args: [migration.id, new Date().toISOString()],
     });
   }
 }

@@ -9,7 +9,7 @@ import { getSmsProvider, SmsProviderError } from '@/lib/sms/provider';
 import { classifyDeliveryStatus } from '@/lib/sms/bulksms';
 import { composeAdvertisementSms, prepareSmsText } from '@/lib/sms/segments';
 import { displayPhone } from '@/lib/sms/phone';
-import { advertisementPublicUrl } from '@/lib/public-url';
+import { publicAdvertisementUrl } from '@/lib/public-url';
 import type { SubmissionStatus, SubmissionSummary } from '@/lib/types';
 
 const STALE_SUBMITTING_MINUTES = 10;
@@ -47,6 +47,8 @@ export type CampaignWorkRow = {
   business_name: string;
   website_url: string;
   contact_phone: string;
+  slug: string | null;
+  username: string | null;
   paused_at: string | null;
   archived_at: string | null;
   order_id: string;
@@ -93,7 +95,12 @@ export function parseSummary(raw: string | null | undefined): SubmissionSummary 
 function smsBody(row: CampaignWorkRow, senderId: string) {
   return composeAdvertisementSms({
     businessName: row.business_name,
-    adUrl: advertisementPublicUrl(row.advertisement_id),
+    adUrl: publicAdvertisementUrl({
+      id: row.advertisement_id,
+      username: row.username,
+      slug: row.slug,
+    }),
+    websiteUrl: row.website_url,
     senderId,
   });
 }
@@ -105,6 +112,7 @@ function smsBody(row: CampaignWorkRow, senderId: string) {
 export function estimateCampaign(input: {
   businessName?: string;
   adUrl: string;
+  websiteUrl?: string;
   recipients: number;
   priceKobo: number;
   costPerPageKobo: number;
@@ -113,6 +121,7 @@ export function estimateCampaign(input: {
     composeAdvertisementSms({
       businessName: input.businessName,
       adUrl: input.adUrl,
+      websiteUrl: input.websiteUrl,
     }),
   );
   const recipients = Math.max(0, Math.trunc(input.recipients));
@@ -188,11 +197,13 @@ async function activeCampaigns(now: string, limit: number): Promise<CampaignWork
     `SELECT s.id AS submission_id, s.advertisement_id, s.owner_id,
             s.status AS submission_status, s.attempts, s.max_attempts,
             a.title, a.description, a.business_name, a.website_url, a.contact_phone,
+            a.slug, u.username,
             a.paused_at, a.archived_at,
             o.id AS order_id, o.amount_kobo, o.target_reach, o.ends_at, o.starts_at,
             o.daily_delivery_allowance, o.estimated_pages, o.free_ad_standing_id
        FROM advertisement_submissions s
        JOIN advertisements a ON a.id = s.advertisement_id
+       JOIN users u ON u.id = s.owner_id
        JOIN advertisement_orders o ON o.advertisement_id = s.advertisement_id
       WHERE s.status IN ('pending', 'processing')
         AND s.attempts < s.max_attempts

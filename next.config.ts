@@ -13,6 +13,15 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     '/*': ['./db/migrations/**/*'],
   },
+  async rewrites() {
+    return [
+      // Readable public advertisement links begin with the advertiser handle
+      // (/@mama-ada/ad/summer-special-offer). Rewriting them to a plain internal
+      // route keeps that shareable URL while the App Router matches a normal
+      // path, since a leading "@" is reserved for parallel route segments.
+      { source: '/@:handle/ad/:slug', destination: '/ad/:handle/:slug' },
+    ];
+  },
   poweredByHeader: false,
 };
 

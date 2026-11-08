@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import { PACKAGE_CODES } from '@/lib/packages';
+import {
+  IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  MAX_MEDIA_ITEMS,
+  MAX_VIDEO_BYTES,
+  VIDEO_TYPES,
+} from '@/lib/constants';
 
 const optionalUrl = z
   .union([z.string().trim().url('Enter a valid URL'), z.literal('')])
@@ -24,12 +31,27 @@ const contactPhone = z
   .transform(normalizePhone)
   .refine((value) => /^[1-9]\d{7,14}$/.test(value), 'Enter a valid phone number, including the country code');
 
-const image = z.object({
-  key: z.string().min(1, 'Upload an advertisement image'),
-  type: z.literal('image'),
-  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
-  size: z.number().int().positive().max(10 * 1024 * 1024, 'Images must be 10 MB or smaller'),
-});
+const mediaKey = z.string().trim().min(1).max(400);
+
+/**
+ * One uploaded creative. The type and size limits are enforced again on the
+ * server, so a crafted request cannot attach an oversized video or a file the
+ * browser was never authorised to upload.
+ */
+const mediaItem = z.discriminatedUnion('type', [
+  z.object({
+    key: mediaKey,
+    type: z.literal('image'),
+    mimeType: z.enum(IMAGE_TYPES),
+    size: z.number().int().positive().max(MAX_IMAGE_BYTES, 'Images must be 10 MB or smaller'),
+  }),
+  z.object({
+    key: mediaKey,
+    type: z.literal('video'),
+    mimeType: z.enum(VIDEO_TYPES),
+    size: z.number().int().positive().max(MAX_VIDEO_BYTES, 'Each video must be 50 MB or smaller'),
+  }),
+]);
 
 export const adInputSchema = z.object({
   title: z.string().trim().min(3, 'Give your advertisement a title').max(140),
@@ -41,11 +63,13 @@ export const adInputSchema = z.object({
   instagramUrl: optionalUrl,
   facebookUrl: optionalUrl,
   otherSocialUrl: optionalUrl,
-  media: image.optional(),
+  media: z
+    .array(mediaItem)
+    .max(MAX_MEDIA_ITEMS, `Add no more than ${MAX_MEDIA_ITEMS} images and videos`)
+    .optional(),
   packageCode: z.enum(PACKAGE_CODES).optional(),
   draft: z.boolean().optional(),
   freeAdStandingId: z.string().uuid().optional(),
 });
 
 export const adUpdateSchema = adInputSchema;
-

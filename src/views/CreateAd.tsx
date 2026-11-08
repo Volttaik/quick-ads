@@ -1,17 +1,20 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   CreditCard,
+  Film,
   Gift,
   Globe,
-  ImagePlus,
   Lock,
   MessageSquare,
   Phone,
+  Play,
   Signal,
   Smartphone,
   UploadCloud,
@@ -21,7 +24,15 @@ import { Button, Card, CardBody, Chip, Input, Select, SelectItem, Textarea } fro
 import { PageHeader, Panel } from '@/components/ui';
 import QuickAdsBanner from '@/components/QuickAdsBanner';
 import { PackageSelector } from '@/components/PackageSelector';
-import { DISCOVERY_CATEGORIES } from '@/lib/constants';
+import {
+  DISCOVERY_CATEGORIES,
+  IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  MAX_MEDIA_ITEMS,
+  MAX_VIDEO_BYTES,
+  VIDEO_TYPES,
+} from '@/lib/constants';
+import { cn } from '@/lib/utils';
 import { useStore } from '@/lib/store';
 import {
   PACKAGES,
@@ -75,6 +86,42 @@ function fileSize(bytes: number) {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
 }
 
+type MediaItem = {
+  id: string;
+  key: string;
+  type: 'image' | 'video';
+  mimeType: string;
+  size: number;
+  name: string;
+  previewUrl: string;
+  progress: number;
+  status: 'uploading' | 'ready' | 'error';
+  error?: string;
+  /** True when the file is already stored with this advertisement. */
+  saved?: boolean;
+};
+
+function mediaKind(file: File): 'image' | 'video' | null {
+  if ((IMAGE_TYPES as readonly string[]).includes(file.type)) return 'image';
+  if ((VIDEO_TYPES as readonly string[]).includes(file.type)) return 'video';
+  return null;
+}
+
+/** Client-side check before anything is uploaded; the server checks it again. */
+function fileProblem(file: File) {
+  const kind = mediaKind(file);
+  if (!kind) {
+    return `${file.name} is not supported. Use JPG, PNG or WebP images, or MP4, MOV or WebM videos.`;
+  }
+  if (kind === 'image' && file.size > MAX_IMAGE_BYTES) {
+    return `${file.name} is larger than 10 MB.`;
+  }
+  if (kind === 'video' && file.size > MAX_VIDEO_BYTES) {
+    return `${file.name} is larger than 50 MB. Each video must be 50 MB or smaller.`;
+  }
+  return '';
+}
+
 export default function CreateAd({ freeStandingId }: { freeStandingId?: string }) {
   const params = useParams<{ id?: string }>();
   const id = params?.id;
@@ -89,9 +136,13 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState('');
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
+  const [mediaError, setMediaError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  // Mirrors mediaItems so an add/upload started in the same tick sees the
+  // current order instead of a stale render.
+  const mediaRef = useRef<MediaItem[]>([]);
+  const uploads = useRef(new Map<string, XMLHttpRequest>());
   const [smsPreview, setSmsPreview] = useState<PreviewResponse | null>(null);
   const [standing, setStanding] = useState<CompensationStanding | null>(null);
 
@@ -126,7 +177,20 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
       // Retired package codes are mapped to their current tier, so an unpaid
       // old checkout is priced from the live catalogue.
       setPackageCode(normalizePackageCode(existing.package?.code));
-      setPreview(existing.mediaUrl || '');
+      const stored: MediaItem[] = (existing.media ?? []).map((item) => ({
+        id: item.id,
+        key: item.key,
+        type: item.kind,
+        mimeType: item.mimeType,
+        size: item.size,
+        name: item.kind === 'video' ? 'Video' : 'Image',
+        previewUrl: item.url,
+        progress: 100,
+        status: 'ready',
+        saved: true,
+      }));
+      mediaRef.current = stored;
+      setMediaItems(stored);
       setInitialized(true);
     }
   }, [existing, id, initialized, profile.business]);
@@ -201,75 +265,144 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
     }
   };
 
-  const releasePreview = () => {
-    if (preview.startsWith('blob:')) URL.revokeObjectURL(preview);
+  const patchMedia = (id: string, patch: Partial<MediaItem>) => {
+    const next = mediaRef.current.map((item) => (item.id === id ? { ...item, ...patch } : item));
+    mediaRef.current = next;
+    setMediaItems(next);
   };
 
-  const pickMedia = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = event.target.files?.[0];
-    if (!selected) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(selected.type)) {
-      setServerError('Use a JPEG, PNG or WebP image.');
+  const startUpload = async (item: MediaItem, file: File) => {
+    try {
+      const presign = await fetch('/api/uploads/presign', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          filename: file.name,
+          contentType: file.type,
+          size: file.size,
+          namespace: 'ads',
+        }),
+      });
+      const upload = (await presign.json()) as {
+        uploadUrl?: string;
+        key?: string;
+        error?: string;
+      };
+      if (!presign.ok || !upload.uploadUrl || !upload.key) {
+        throw new Error(upload.error || 'Could not prepare the upload.');
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        uploads.current.set(item.id, request);
+        request.open('PUT', upload.uploadUrl as string);
+        request.setRequestHeader('content-type', file.type);
+        request.upload.onprogress = (event) => {
+          if (!event.lengthComputable) return;
+          const percent = Math.max(1, Math.min(99, Math.round((event.loaded / event.total) * 100)));
+          patchMedia(item.id, { progress: percent });
+        };
+        request.onload = () => {
+          uploads.current.delete(item.id);
+          if (request.status >= 200 && request.status < 300) resolve();
+          else reject(new Error('Upload failed. Check the storage bucket CORS configuration.'));
+        };
+        request.onerror = () => {
+          uploads.current.delete(item.id);
+          reject(
+            new Error(
+              'The file could not be uploaded because the storage bucket did not allow this site. Ask Quick Ads support to check the R2 CORS rule.',
+            ),
+          );
+        };
+        request.onabort = () => {
+          uploads.current.delete(item.id);
+          reject(new Error('Upload cancelled.'));
+        };
+        request.send(file);
+      });
+
+      patchMedia(item.id, { key: upload.key, status: 'ready', progress: 100, error: undefined });
+    } catch (error) {
+      patchMedia(item.id, {
+        status: 'error',
+        progress: 0,
+        error: error instanceof Error ? error.message : 'Upload failed.',
+      });
+    }
+  };
+
+  /** Validates, previews and starts uploading each selected file. */
+  const addFiles = (files: FileList | File[]) => {
+    const incoming = Array.from(files);
+    if (!incoming.length) return;
+    const current = mediaRef.current;
+    const room = MAX_MEDIA_ITEMS - current.length;
+    const messages: string[] = [];
+    if (room <= 0) {
+      setMediaError(`You can attach up to ${MAX_MEDIA_ITEMS} images and videos to one advertisement.`);
       return;
     }
-    if (selected.size > 10 * 1024 * 1024) {
-      setServerError('Images must be smaller than 10 MB.');
-      return;
+
+    const added: MediaItem[] = [];
+    const started: Array<{ item: MediaItem; file: File }> = [];
+    for (const file of incoming.slice(0, room)) {
+      const problem = fileProblem(file);
+      if (problem) {
+        messages.push(problem);
+        continue;
+      }
+      const kind = mediaKind(file) as 'image' | 'video';
+      const item: MediaItem = {
+        id: crypto.randomUUID(),
+        key: '',
+        type: kind,
+        mimeType: file.type,
+        size: file.size,
+        name: file.name,
+        previewUrl: URL.createObjectURL(file),
+        progress: 0,
+        status: 'uploading',
+      };
+      added.push(item);
+      started.push({ item, file });
     }
-    setServerError('');
-    setFile(selected);
-    releasePreview();
-    setPreview(URL.createObjectURL(selected));
-    event.target.value = '';
+    if (incoming.length > room) {
+      messages.push(`Only ${MAX_MEDIA_ITEMS} files can be attached. Extra files were not added.`);
+    }
+    setMediaError(messages.join(' '));
+
+    if (added.length) {
+      const next = [...current, ...added];
+      mediaRef.current = next;
+      setMediaItems(next);
+      for (const entry of started) void startUpload(entry.item, entry.file);
+    }
   };
 
-  const clearMedia = () => {
-    releasePreview();
-    setFile(null);
-    setPreview(existing?.mediaUrl || '');
-    setUploadProgress(0);
+  const removeMedia = (id: string) => {
+    const item = mediaRef.current.find((entry) => entry.id === id);
+    if (!item) return;
+    uploads.current.get(id)?.abort();
+    uploads.current.delete(id);
+    if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
+    const next = mediaRef.current.filter((entry) => entry.id !== id);
+    mediaRef.current = next;
+    setMediaItems(next);
+    setMediaError('');
   };
 
-  const uploadMedia = async () => {
-    if (!file) return undefined;
-    setUploadProgress(1);
-    const presign = await fetch('/api/uploads/presign', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ filename: file.name, contentType: file.type, size: file.size, namespace: 'ads' }),
-    });
-    const upload = (await presign.json()) as {
-      uploadUrl?: string;
-      key?: string;
-      kind?: 'image' | 'video';
-      error?: string;
-    };
-    if (!presign.ok || !upload.uploadUrl || !upload.key) {
-      throw new Error(upload.error || 'Could not prepare the media upload.');
-    }
-    await new Promise<void>((resolve, reject) => {
-      const request = new XMLHttpRequest();
-      request.open('PUT', upload.uploadUrl as string);
-      request.setRequestHeader('content-type', file.type);
-      request.upload.onprogress = (event) => {
-        if (event.lengthComputable) {
-          setUploadProgress(Math.max(1, Math.min(99, Math.round((event.loaded / event.total) * 100))));
-        }
-      };
-      request.onload = () => {
-        if (request.status >= 200 && request.status < 300) resolve();
-        else reject(new Error('Media upload failed. Check the storage bucket CORS configuration.'));
-      };
-      request.onerror = () =>
-        reject(
-          new Error(
-            'The image could not be uploaded because the storage bucket did not allow this site. Ask Quick Ads support to check the R2 CORS rule.',
-          ),
-        );
-      request.send(file);
-    });
-    setUploadProgress(100);
-    return { key: upload.key, type: 'image' as const, mimeType: file.type, size: file.size };
+  /** Moves a creative earlier or later; the array order is the display order. */
+  const moveMedia = (id: string, direction: -1 | 1) => {
+    const current = mediaRef.current;
+    const index = current.findIndex((entry) => entry.id === id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= current.length) return;
+    const next = [...current];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    mediaRef.current = next;
+    setMediaItems(next);
   };
 
   const validateForm = () => {
@@ -310,13 +443,23 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
       setServerError('Choose an advertising package to continue.');
       return;
     }
+    if (mediaRef.current.some((item) => item.status === 'uploading')) {
+      setServerError('Wait for the remaining uploads to finish before saving.');
+      return;
+    }
+    if (mediaRef.current.some((item) => item.status === 'error')) {
+      setServerError('Remove the failed uploads before saving your advertisement.');
+      return;
+    }
     setBusy(true);
     setServerError('');
     try {
-      const media = await uploadMedia();
+      const media = mediaRef.current
+        .filter((item) => item.status === 'ready' && item.key)
+        .map((item) => ({ key: item.key, type: item.type, mimeType: item.mimeType, size: item.size }));
       const payload: AdInput = {
         ...form,
-        ...(media ? { media } : {}),
+        media,
         // A paid or grandfathered campaign keeps the package it was bought
         // with; only an unpaid checkout may choose or change one.
         ...(needsPayment && packageCode ? { packageCode } : {}),
@@ -360,7 +503,6 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
       toast.error(message);
     } finally {
       setBusy(false);
-      setUploadProgress(0);
     }
   };
 
@@ -392,10 +534,8 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
     : needsPayment
       ? 'Continue to payment'
       : 'Save changes';
-  const landingImage = preview || existing?.mediaUrl || '';
-  const previewBody =
-    smsPreview?.sms.body.replace(/\/a\/[0-9a-f-]{36}/i, '/a/your-advertisement') ||
-    'Your message introduction will appear here.';
+  const landingImage = mediaItems[0]?.previewUrl || existing?.mediaUrl || '';
+  const previewBody = smsPreview?.sms.body || 'Your message introduction will appear here.';
   const price = compensated
     ? 0
     : selectedPackage?.price ?? (existing?.package?.price || 0);
@@ -492,71 +632,142 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
-          <Panel title="Advertisement image" action={<span className="text-xs text-default-500">Optional</span>}>
-            <div className="flex flex-col gap-4 sm:flex-row">
-              <label className="group relative flex min-h-[168px] flex-1 cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-large border border-dashed border-default-300 bg-default-50 px-5 py-6 text-center transition-colors hover:border-primary/60 hover:bg-orange-50/40">
-                {preview ? (
-                  <>
-                    <img src={preview} alt="Advertisement creative preview" className="max-h-52 rounded-medium object-contain" />
-                    <span className="absolute inset-x-0 bottom-0 bg-black/55 py-1.5 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
-                      Click to replace
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="grid h-11 w-11 place-items-center rounded-full bg-white text-primary shadow-sm">
-                      <ImagePlus className="h-5 w-5" />
-                    </span>
-                    <p className="text-sm font-medium">Add a creative</p>
-                    <p className="text-xs text-default-500">JPG, PNG or WebP · up to 10 MB</p>
-                  </>
+          <Panel
+            title="Advertisement media"
+            action={<span className="text-xs text-default-500">{mediaItems.length}/{MAX_MEDIA_ITEMS} files</span>}
+          >
+            <div className="flex flex-col gap-4">
+              <label
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDragging(false);
+                  addFiles(event.dataTransfer.files);
+                }}
+                className={cn(
+                  'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-large border border-dashed px-5 py-6 text-center transition-colors',
+                  dragging
+                    ? 'border-primary bg-orange-50/70'
+                    : 'border-default-300 bg-default-50 hover:border-primary/60 hover:bg-orange-50/40',
                 )}
-                <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={pickMedia} />
+              >
+                <span className="grid h-11 w-11 place-items-center rounded-full bg-white text-primary shadow-sm">
+                  <UploadCloud className="h-5 w-5" />
+                </span>
+                <p className="text-sm font-medium">Add images and videos</p>
+                <p className="max-w-md text-xs leading-relaxed text-default-500">
+                  Drag files here or click to choose. Images: JPG, PNG or WebP up to 10 MB. Videos: MP4, MOV or WebM up to 50 MB each.
+                </p>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"
+                  className="hidden"
+                  onChange={(event) => {
+                    if (event.target.files) addFiles(event.target.files);
+                    event.target.value = '';
+                  }}
+                />
               </label>
 
-              <div className="flex w-full flex-col gap-2 sm:w-52">
-                <p className="text-sm font-medium">Your creative</p>
-                <p className="text-xs leading-relaxed text-default-500">
-                  The image appears on your public advertisement page. The text message is a short introduction that links to it.
+              {mediaError && (
+                <p role="alert" className="flex items-start gap-2 rounded-medium border border-danger-200 bg-danger-50 px-3 py-2 text-xs text-danger-700">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{mediaError}</span>
                 </p>
-                {file ? (
-                  <div className="rounded-medium border border-default-200 bg-background px-3 py-2">
-                    <div className="flex items-start gap-2">
-                      <UploadCloud className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-medium">{file.name}</p>
-                        <p className="text-[11px] text-default-500">{fileSize(file.size)}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={clearMedia}
-                        aria-label="Remove selected image"
-                        className="text-default-400 transition-colors hover:text-danger"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    {uploadProgress > 0 && uploadProgress < 100 && (
-                      <div className="mt-2">
-                        <div className="h-1.5 overflow-hidden rounded-full bg-default-100">
-                          <div
-                            className="h-full rounded-full bg-primary transition-[width] duration-200"
-                            style={{ width: `${uploadProgress}%` }}
+              )}
+
+              {mediaItems.length > 0 && (
+                <ul className="grid gap-3 sm:grid-cols-2">
+                  {mediaItems.map((item, index) => (
+                    <li key={item.id} className="rounded-large border border-default-200 bg-background p-2">
+                      <div className="relative aspect-video overflow-hidden rounded-medium bg-default-100">
+                        {item.type === 'video' ? (
+                          <video
+                            src={item.previewUrl}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className="h-full w-full object-cover"
                           />
-                        </div>
-                        <p className="mt-1 text-[11px] text-default-500">Uploading {uploadProgress}%</p>
+                        ) : (
+                          <img src={item.previewUrl} alt="" className="h-full w-full object-cover" />
+                        )}
+                        {index === 0 && (
+                          <span className="absolute left-1.5 top-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            Cover
+                          </span>
+                        )}
+                        {item.type === 'video' && (
+                          <span className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-full bg-black/60 text-white">
+                            <Play className="h-3 w-3 fill-current" />
+                          </span>
+                        )}
+                        {item.status === 'uploading' && (
+                          <div className="absolute inset-x-0 bottom-0 bg-black/55 px-2 py-1">
+                            <div className="h-1 overflow-hidden rounded-full bg-white/30">
+                              <div className="h-full rounded-full bg-white transition-[width]" style={{ width: `${item.progress}%` }} />
+                            </div>
+                            <p className="mt-0.5 text-[10px] font-medium text-white">Uploading {item.progress}%</p>
+                          </div>
+                        )}
+                        {item.status === 'error' && (
+                          <div className="absolute inset-0 grid place-items-center bg-danger-50/95 p-2 text-center text-[11px] font-medium text-danger-700">
+                            {item.error || 'Upload failed'}
+                          </div>
+                        )}
                       </div>
-                    )}
-                    {uploadProgress === 100 && <p className="mt-1 text-[11px] text-success-600">Uploaded</p>}
-                  </div>
-                ) : preview ? (
-                  <p className="rounded-medium border border-default-200 bg-background px-3 py-2 text-xs text-default-500">
-                    Current image saved with this advertisement. Choose a new file to replace it.
-                  </p>
-                ) : (
-                  <p className="text-xs text-default-400">No image selected yet.</p>
-                )}
-              </div>
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-medium">
+                            {item.name || (item.type === 'video' ? 'Video' : 'Image')}
+                          </p>
+                          <p className="text-[11px] text-default-500">
+                            {fileSize(item.size)}
+                            {item.saved ? ' · saved' : ''}
+                            {item.status === 'ready' && !item.saved ? ' · uploaded' : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Move earlier"
+                          disabled={index === 0}
+                          onClick={() => moveMedia(item.id, -1)}
+                          className="grid h-7 w-7 place-items-center rounded-full border border-default-200 text-default-500 transition-colors hover:border-primary hover:text-primary disabled:opacity-35"
+                        >
+                          <ArrowLeft className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Move later"
+                          disabled={index === mediaItems.length - 1}
+                          onClick={() => moveMedia(item.id, 1)}
+                          className="grid h-7 w-7 place-items-center rounded-full border border-default-200 text-default-500 transition-colors hover:border-primary hover:text-primary disabled:opacity-35"
+                        >
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Remove file"
+                          onClick={() => removeMedia(item.id)}
+                          className="grid h-7 w-7 place-items-center rounded-full border border-default-200 text-default-400 transition-colors hover:border-danger hover:text-danger"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <p className="flex items-start gap-2 text-[11px] leading-relaxed text-default-500">
+                <Film className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                The first file is the cover. Arrange them in the order they should appear on your public advertisement page — the SMS only carries a short introduction and the link.
+              </p>
             </div>
           </Panel>
 

@@ -131,10 +131,33 @@ export type CampaignReport = {
   generatedAt: string;
 };
 
+export type AdMediaKind = 'image' | 'video';
+
+/** One image or video attached to an advertisement, in display order. */
+export type AdMedia = {
+  id: string;
+  kind: AdMediaKind;
+  /** Storage object key, used to keep existing media when editing. */
+  key: string;
+  url: string;
+  mimeType: string;
+  size: number;
+};
+
+/** A creative the browser has already uploaded to storage. */
+export type AdMediaInput = {
+  key: string;
+  type: AdMediaKind;
+  mimeType: string;
+  size: number;
+};
+
 export type Profile = {
   id: string;
   name: string;
   email: string;
+  /** Public advertiser handle used in advertisement links. */
+  username?: string;
   phone: string;
   business: string;
   bio: string;
@@ -151,8 +174,14 @@ export type Ad = {
   message: string;
   /** Advertiser name shown in the SMS introduction and public page. */
   businessName: string;
+  /** Readable identifier used in the public link. */
+  slug: string;
+  /** Advertiser handle used in the public link. */
+  username: string;
   /** Public, logged-out landing page for this advertisement. */
   publicUrl: string;
+  /** Every image and video attached to this advertisement, in display order. */
+  media: AdMedia[];
   /** True when this campaign was paid for with a Free Ad Standing. */
   compensationApplied: boolean;
   /** Deduplicated public landing-page views. */
@@ -227,7 +256,8 @@ export type AdInput = {
   instagramUrl?: string;
   facebookUrl?: string;
   otherSocialUrl?: string;
-  media?: { key: string; type: 'image'; mimeType: string; size: number };
+  /** Uploaded images and videos, in the order they should be displayed. */
+  media?: AdMediaInput[];
   /** Advertising package purchased for this campaign. */
   packageCode?: PackageCode;
   /** Saves the advertisement without queueing it for distribution. */

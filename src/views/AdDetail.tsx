@@ -120,8 +120,34 @@ export default function AdDetail() {
       <Button variant="light" size="sm" className="w-fit px-2 text-default-500" startContent={<ArrowLeft className="h-4 w-4" />} onPress={() => router.push('/app/ads')}>My advertisements</Button>
       <PageHeader title={ad.title} subtitle={ad.message} />
       <div className="grid gap-6 md:grid-cols-[280px_1fr]">
-        <div className="aspect-square rounded-large border border-default-200 bg-default-100">
-          {ad.mediaUrl ? <img src={ad.mediaUrl} alt={ad.title} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-default-300"><Thumb ad={ad} className="h-full w-full" fit="contain" /></div>}
+        <div className="flex flex-col gap-2">
+          <div className="aspect-square overflow-hidden rounded-large border border-default-200 bg-default-100">
+            {ad.mediaUrl ? (
+              ad.mediaType === 'video' ? (
+                <video src={ad.mediaUrl} controls playsInline preload="metadata" className="h-full w-full object-cover" />
+              ) : (
+                <img src={ad.mediaUrl} alt={ad.title} className="h-full w-full object-cover" />
+              )
+            ) : (
+              <div className="flex h-full items-center justify-center text-default-300"><Thumb ad={ad} className="h-full w-full" fit="contain" /></div>
+            )}
+          </div>
+          {ad.media.length > 1 && (
+            <div className="no-scrollbar flex gap-2 overflow-x-auto">
+              {ad.media.map((item) => (
+                <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer" className="relative h-14 w-16 shrink-0 overflow-hidden rounded-medium border border-default-200 bg-default-100">
+                  {item.kind === 'video' ? (
+                    <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+                  ) : (
+                    <img src={item.url} alt="" className="h-full w-full object-cover" />
+                  )}
+                </a>
+              ))}
+            </div>
+          )}
+          {ad.media.length > 0 && (
+            <p className="text-xs text-default-400">{ad.media.length} media file{ad.media.length === 1 ? '' : 's'} on the public page</p>
+          )}
         </div>
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-3">

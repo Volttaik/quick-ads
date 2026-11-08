@@ -190,6 +190,29 @@ successful payment; ambiguous payment records are flagged for review.
 - R2 uploads use short-lived presigned PUT URLs with type and size validation.
 - Contact management and provider diagnostics are limited to `ADMIN_EMAILS`.
 
+## Public advertisement pages and media
+
+Every advertisement has a short, readable public address built from the
+advertiser's handle and a slug generated from the advertisement title:
+
+```text
+https://quick-ads.quizmi.space/@mama-ada/ad/pepper-sauce-combo
+```
+
+- Handles and slugs are generated once and stored (`users.username`,
+  `advertisements.slug`); editing an advertisement never changes its link.
+- Migration `019_public_ad_links_and_media.sql` adds the columns, and its paired
+  code migration backfills existing accounts and advertisements. Old
+  `/a/<id>` links permanently redirect to the clean URL.
+- One advertisement can carry up to 12 images and videos, in the advertiser's
+  order. Images: JPEG, PNG or WebP up to 10 MB. Videos: MP4, MOV or WebM up to
+  50 MB **per video** (not a combined limit).
+- Uploads are presigned directly to Cloudflare R2. Before a creative is
+  attached the server re-checks its size and real file signature, and uploads
+  that are never attached to an advertisement are purged after 24 hours.
+- The public page needs no account and exposes only promotional details;
+  contact actions go through the tracked redirect route.
+
 ## Local development
 
 Requirements: Node.js 20+.

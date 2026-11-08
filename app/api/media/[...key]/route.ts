@@ -9,7 +9,14 @@ export const dynamic = 'force-dynamic';
 
 type RouteContext = { params: Promise<{ key: string[] }> };
 
-export async function GET(_request: NextRequest, context: RouteContext) {
+/**
+ * Serves stored media. Creatives on a live public advertisement are public;
+ * drafts, unpaid orders and profile photos stay private to their owner.
+ *
+ * Range requests are supported so a video can start playing and seek without
+ * downloading the whole file first.
+ */
+export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const user = await getSessionUser();
     const { key: parts } = await context.params;
@@ -52,7 +59,15 @@ export async function GET(_request: NextRequest, context: RouteContext) {
       throw new ApiError(403, 'This media is private.');
     }
 
-    const object = await getObject(key);
+    const range = request.headers.get('range') || undefined;
+    let object;
+    try {
+      object = await getObject(key, range);
+    } catch (rangeError) {
+      if (!range) throw rangeError;
+      // A malformed range must not break playback: fall back to the full object.
+      object = await getObject(key);
+    }
     if (!object.Body) throw new ApiError(404, 'Media not found.');
     const body = object.Body as { transformToWebStream?: () => ReadableStream; transformToByteArray?: () => Promise<Uint8Array> };
     const stream = body.transformToWebStream
@@ -67,15 +82,19 @@ export async function GET(_request: NextRequest, context: RouteContext) {
         : null;
     if (!stream) throw new ApiError(502, 'Media storage returned an unreadable object.');
 
-    return new Response(stream, {
-      headers: {
-        'content-type': object.ContentType || 'application/octet-stream',
-        'content-length': object.ContentLength ? String(object.ContentLength) : '',
-        'cache-control': publicMedia ? 'public, max-age=300, s-maxage=3600' : 'private, max-age=3600',
-        'content-disposition': 'inline',
-        'x-content-type-options': 'nosniff',
-      },
-    });
+    const partial = Boolean(range && object.ContentRange);
+    const headers: Record<string, string> = {
+      'content-type': object.ContentType || 'application/octet-stream',
+      'cache-control': publicMedia ? 'public, max-age=300, s-maxage=3600' : 'private, max-age=3600',
+      'content-disposition': 'inline',
+      'content-security-policy': "default-src 'none'; media-src 'self'; sandbox",
+      'x-content-type-options': 'nosniff',
+      'accept-ranges': 'bytes',
+    };
+    if (object.ContentLength) headers['content-length'] = String(object.ContentLength);
+    if (object.ContentRange) headers['content-range'] = object.ContentRange;
+
+    return new Response(stream, { status: partial ? 206 : 200, headers });
   } catch (error) {
     return errorResponse(error);
   }

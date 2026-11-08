@@ -115,25 +115,43 @@ function truncate(value: string, max: number) {
 
 /**
  * Renders the short SMS introduction. The advertisement itself lives on the
- * public landing page; the SMS only introduces the advertiser and links to it.
+ * public landing page; the SMS introduces the advertiser, links to their
+ * website when they supplied one, and always carries the advertisement link.
  *
- * The advertiser's name is always used when available. Copy is never silently
- * lost: the full title, description, image and contact details are on the
- * landing page, while this text stays deliberately compact enough to fit one
- * page for most business names. The preview shows the exact page count.
+ * Images and videos are never attached to an SMS. Copy is kept as short as the
+ * required parts allow, because every extra page is a separate charge; the
+ * preview shows the exact page count before checkout.
  */
 export function composeAdvertisementSms(input: {
   businessName?: string;
   adUrl: string;
+  /** Advertiser website, included only when one was provided. */
+  websiteUrl?: string;
   /** Kept for callers that still pass the old fields; not used in the text. */
   title?: string;
   message?: string;
-  websiteUrl?: string;
   contactPhone?: string;
   senderId?: string;
 }) {
   const name = truncate(input.businessName || 'Quick Ads', 32) || 'Quick Ads';
   const url = String(input.adUrl || '').trim();
+  const website = smsWebsite(input.websiteUrl);
+  const introduction = `Hi! We're ${name}. We'd love you to check out our latest offer.`;
+  const site = website ? ` Visit our website: ${website}.` : '';
   // Promotional SMS must always carry an opt-out instruction.
-  return `Hi, I'm ${name}. A special offer for you: ${url} Reply STOP to opt out`;
+  return `${introduction}${site} See our ad: ${url} Reply STOP to opt out`;
+}
+
+/** Shortens a stored website to a clean absolute URL, or drops it entirely. */
+function smsWebsite(value: unknown) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    const path = url.pathname === '/' ? '' : url.pathname.replace(/\/$/, '');
+    return `${url.protocol}//${url.host}${path}`;
+  } catch {
+    return '';
+  }
 }

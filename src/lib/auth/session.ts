@@ -15,6 +15,7 @@ type UserRow = {
   email: string;
   password_hash: string;
   name: string;
+  username: string | null;
   business: string;
   whatsapp: string;
   phone: string;
@@ -53,6 +54,7 @@ export function toProfile(row: UserRow): Profile {
     id: row.id,
     name: row.name,
     email: row.email,
+    username: row.username || '',
     phone: row.phone,
     business: row.business,
     bio: row.bio,
