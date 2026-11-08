@@ -303,12 +303,10 @@ export default function Contacts() {
       <Panel className="overflow-hidden">
         <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-center">
           <div className="relative shrink-0">
-            <div className="absolute inset-0 rounded-full bg-orange-500/20 blur-2xl" aria-hidden />
-            <img
-              src="/logo.png"
-              alt="Quick Ads"
-              className="relative h-36 w-36 rounded-full border border-orange-200/80 object-cover shadow-lg shadow-orange-500/10 sm:h-44 sm:w-44 dark:border-orange-500/30"
-            />
+            <div className="absolute inset-0 bg-orange-500/20 blur-2xl" aria-hidden />
+            <div className="relative grid h-40 w-40 place-items-center border border-orange-200/80 bg-orange-50 p-2 shadow-lg shadow-orange-500/10 sm:h-48 sm:w-48 dark:border-orange-500/30 dark:bg-content1">
+              <img src="/logo.png" alt="Quick Ads" className="h-full w-full object-contain" />
+            </div>
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-3 text-center sm:text-left">
             <div>
