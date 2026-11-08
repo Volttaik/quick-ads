@@ -1,5 +1,14 @@
 import { z } from 'zod';
 import { PACKAGE_CODES } from '@/lib/packages';
+import {
+  IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGES_PER_AD,
+  MAX_MEDIA_PER_AD,
+  MAX_VIDEO_BYTES,
+  MAX_VIDEOS_PER_AD,
+  VIDEO_TYPES,
+} from '@/lib/constants';
 
 const optionalUrl = z
   .union([z.string().trim().url('Enter a valid URL'), z.literal('')])
@@ -24,12 +33,57 @@ const contactPhone = z
   .transform(normalizePhone)
   .refine((value) => /^[1-9]\d{7,14}$/.test(value), 'Enter a valid phone number, including the country code');
 
-const image = z.object({
-  key: z.string().min(1, 'Upload an advertisement image'),
-  type: z.literal('image'),
-  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
-  size: z.number().int().positive().max(10 * 1024 * 1024, 'Images must be 10 MB or smaller'),
-});
+const mediaItem = z
+  .object({
+    key: z.string().trim().min(1, 'Upload a file before saving.').max(400),
+    type: z.enum(['image', 'video']),
+    mimeType: z.string().trim().min(1).max(120),
+    size: z.number().int().positive().max(MAX_VIDEO_BYTES, 'Each video must be 50 MB or smaller'),
+    altText: z.string().trim().max(160).optional().default(''),
+    width: z.number().int().positive().max(20_000).optional(),
+    height: z.number().int().positive().max(20_000).optional(),
+    durationSeconds: z.number().nonnegative().max(86_400).optional(),
+  })
+  .superRefine((value, ctx) => {
+    const imageMime = (IMAGE_TYPES as readonly string[]).includes(value.mimeType);
+    const videoMime = (VIDEO_TYPES as readonly string[]).includes(value.mimeType);
+    if (value.type === 'image') {
+      if (!imageMime) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['mimeType'], message: 'Use a JPEG, PNG or WebP image.' });
+      }
+      if (value.size > MAX_IMAGE_BYTES) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['size'], message: 'Images must be 10 MB or smaller.' });
+      }
+    }
+    if (value.type === 'video') {
+      if (!videoMime) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['mimeType'], message: 'Use an MP4, MOV or WebM video.' });
+      }
+      if (value.size > MAX_VIDEO_BYTES) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['size'], message: 'Each video must be 50 MB or smaller.' });
+      }
+    }
+    if (!imageMime && !videoMime) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['mimeType'], message: 'Use a supported image or video file.' });
+    }
+  });
+
+const media = z
+  .array(mediaItem)
+  .max(MAX_MEDIA_PER_AD, `Add up to ${MAX_MEDIA_PER_AD} media files per advertisement.`)
+  .superRefine((items, ctx) => {
+    const images = items.filter((item) => item.type === 'image').length;
+    const videos = items.filter((item) => item.type === 'video').length;
+    if (images > MAX_IMAGES_PER_AD) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Add up to ${MAX_IMAGES_PER_AD} images.` });
+    }
+    if (videos > MAX_VIDEOS_PER_AD) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Add up to ${MAX_VIDEOS_PER_AD} videos.` });
+    }
+    if (new Set(items.map((item) => item.key)).size !== items.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'The same uploaded file cannot be added twice.' });
+    }
+  });
 
 export const adInputSchema = z.object({
   title: z.string().trim().min(3, 'Give your advertisement a title').max(140),
@@ -41,11 +95,10 @@ export const adInputSchema = z.object({
   instagramUrl: optionalUrl,
   facebookUrl: optionalUrl,
   otherSocialUrl: optionalUrl,
-  media: image.optional(),
+  media: media.optional(),
   packageCode: z.enum(PACKAGE_CODES).optional(),
   draft: z.boolean().optional(),
   freeAdStandingId: z.string().uuid().optional(),
 });
 
 export const adUpdateSchema = adInputSchema;
-

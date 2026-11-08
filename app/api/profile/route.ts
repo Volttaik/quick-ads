@@ -22,6 +22,7 @@ type UserRow = {
   email: string;
   password_hash: string;
   name: string;
+  username: string;
   business: string;
   whatsapp: string;
   phone: string;

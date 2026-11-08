@@ -120,8 +120,13 @@ export default function AdDetail() {
       <Button variant="light" size="sm" className="w-fit px-2 text-default-500" startContent={<ArrowLeft className="h-4 w-4" />} onPress={() => router.push('/app/ads')}>My advertisements</Button>
       <PageHeader title={ad.title} subtitle={ad.message} />
       <div className="grid gap-6 md:grid-cols-[280px_1fr]">
-        <div className="aspect-square rounded-large border border-default-200 bg-default-100">
-          {ad.mediaUrl ? <img src={ad.mediaUrl} alt={ad.title} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-default-300"><Thumb ad={ad} className="h-full w-full" fit="contain" /></div>}
+        <div className="flex flex-col gap-2">
+          <div className="aspect-square overflow-hidden rounded-large border border-default-200 bg-default-100">
+            <Thumb ad={ad} className="h-full w-full" fit="cover" />
+          </div>
+          <p className="text-xs text-default-500">
+            {ad.media.length ? `${ad.media.length} media file${ad.media.length === 1 ? '' : 's'} on the public page` : 'No media uploaded'}
+          </p>
         </div>
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-3">

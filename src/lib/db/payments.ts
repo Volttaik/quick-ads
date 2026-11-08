@@ -22,7 +22,7 @@ import {
 import { campaignEnd, recordCampaignEvent } from '@/lib/db/campaigns';
 import { estimateCampaign } from '@/lib/db/submissions';
 import { getSmsSettings } from '@/lib/db/sms-settings';
-import { advertisementPublicUrl } from '@/lib/public-url';
+import { getAdvertisementPublicLink } from '@/lib/db/public-links';
 
 export type PaymentStatus = 'pending' | 'successful' | 'failed' | 'abandoned';
 
@@ -176,6 +176,7 @@ async function snapshotSmsPricing(advertisementId: string, orderId: string) {
     [advertisementId],
   );
   if (!ad) return;
+  const adUrl = await getAdvertisementPublicLink(advertisementId);
   const settings = await getSmsSettings();
   const order = await one<{ target_reach: number; amount_kobo: number }>(
     'SELECT target_reach, amount_kobo FROM advertisement_orders WHERE id = ?',
@@ -183,7 +184,8 @@ async function snapshotSmsPricing(advertisementId: string, orderId: string) {
   );
   const estimate = estimateCampaign({
     businessName: ad.business_name,
-    adUrl: advertisementPublicUrl(advertisementId),
+    websiteUrl: ad.website_url,
+    adUrl,
     recipients: Number(order?.target_reach) || 0,
     priceKobo: Number(order?.amount_kobo) || 0,
     costPerPageKobo: settings.costPerPageKobo,

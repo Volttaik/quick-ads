@@ -2,20 +2,31 @@ import 'server-only';
 
 import { ApiError } from '@/lib/api';
 import { all, batch, isoNow, newId, one, run, transaction } from '@/lib/db/client';
-import type { Ad, AdInput, AdStatus, CampaignStatus, PaymentStatus, SubmissionSummary } from '@/lib/types';
-import { publicMediaUrl } from '@/lib/storage/r2';
+import type { Ad, AdInput, AdMedia, AdMediaInput, AdStatus, CampaignStatus, PaymentStatus, SubmissionSummary } from '@/lib/types';
+import { deleteMediaObjects, publicMediaUrl, verifyMediaObject } from '@/lib/storage/r2';
 import { estimateCampaign, parseSummary } from '@/lib/db/submissions';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { abandonOrder, getOrderByAd, orderInsertStatement } from '@/lib/db/payments';
 import { campaignEnd, recordCampaignEvent } from '@/lib/db/campaigns';
 import { getCurrentPackage, getPackage } from '@/lib/packages';
 import { advertisementPublicUrl } from '@/lib/public-url';
+import { allocateAdvertisementSlug } from '@/lib/db/identity';
+import {
+  markUploadsClaimed,
+  mediaBelongsToOtherAdvertisement,
+  mediaForAdvertisement,
+  mediaForAdvertisements,
+  mediaKeysForAdvertisement,
+  type MediaRecord,
+} from '@/lib/db/media';
 
 export type AdRow = {
   id: string;
   owner_id: string;
   title: string;
   description: string;
+  username?: string | null;
+  slug?: string | null;
   business_name?: string;
   category?: string;
   status: string;
@@ -67,6 +78,7 @@ export type AdRow = {
 
 const AD_SELECT = `
   SELECT a.*,
+    u.username AS username,
     m.object_key AS media_key,
     m.kind AS media_type,
     m.mime_type AS mime_type,
@@ -114,6 +126,7 @@ const AD_SELECT = `
     o.paid_at AS paid_at,
     o.verified_at AS order_verified_at
   FROM advertisements a
+  JOIN users u ON u.id = a.owner_id
   LEFT JOIN advertisement_submissions s ON s.advertisement_id = a.id
   LEFT JOIN advertisement_orders o ON o.advertisement_id = a.id
   LEFT JOIN advertisement_media m ON m.id = (
@@ -142,7 +155,7 @@ function normalizeAdStatus(value: unknown): AdStatus {
   return 'draft';
 }
 
-export function serializeAd(row: AdRow): Ad {
+export function serializeAd(row: AdRow, media: AdMedia[] = []): Ad {
   // The advertisements.status column keeps its legacy vocabulary
   // (draft/pending/active/archived); the submission is the source of truth for
   // distribution state, and the browser only ever sees the simplified status.
@@ -158,8 +171,9 @@ export function serializeAd(row: AdRow): Ad {
         ? normalizeAdStatus(row.submission_status)
         : normalizeAdStatus(row.status);
 
-  const mediaType = (row.media_type || 'image') as 'image' | 'video';
-  const mediaUrl = row.media_key ? publicMediaUrl(row.media_key) : '';
+  const firstMedia = media[0];
+  const mediaType = (firstMedia?.type || row.media_type || 'image') as 'image' | 'video';
+  const mediaUrl = firstMedia?.url || (row.media_key ? publicMediaUrl(row.media_key) : '');
   const paymentStatus = row.order_id ? (row.order_status as PaymentStatus) : null;
   const recorded = parseSummary(row.distribution_summary) as SubmissionSummary;
   // Recipient addresses and message ids are internal delivery identifiers.
@@ -204,13 +218,16 @@ export function serializeAd(row: AdRow): Ad {
     id: row.id,
     title: row.title,
     message: row.description,
+    username: row.username || 'business',
+    slug: row.slug || '',
+    media,
     businessName: row.business_name || '',
-    publicUrl: advertisementPublicUrl(row.id),
+    publicUrl: advertisementPublicUrl(row.username, row.slug),
     compensationApplied: Boolean(row.free_ad_standing_id),
     views: Number(row.view_count) || 0,
     category: row.category || 'General Products & Services',
     status: submissionStatus === 'draft' ? 'draft' : submissionStatus,
-    thumbnail: mediaUrl || '/ad-placeholder.svg',
+    thumbnail: (media.find((item) => item.type === 'image')?.url || mediaUrl) || '/ad-placeholder.svg',
     mediaType,
     mediaUrl,
     mediaKey: row.media_key || undefined,
@@ -263,7 +280,8 @@ export async function listAds(ownerId: string) {
     `${AD_SELECT} WHERE a.owner_id = ? AND a.archived_at IS NULL ORDER BY a.created_at DESC`,
     [ownerId],
   );
-  return result.map(serializeAd);
+  const media = await mediaForAdvertisements(result.map((row) => row.id));
+  return result.map((row) => serializeAd(row, media.get(row.id) || []));
 }
 
 /** Advertisements the SMS worker has published, for the public gallery. */
@@ -272,7 +290,8 @@ export async function listPublicAds() {
     `${AD_SELECT} WHERE a.status = 'active' AND a.archived_at IS NULL AND a.paused_at IS NULL
      ORDER BY COALESCE(a.published_at, a.created_at) DESC LIMIT 60`,
   );
-  return result.map(serializeAd);
+  const media = await mediaForAdvertisements(result.map((row) => row.id));
+  return result.map((row) => serializeAd(row, media.get(row.id) || []));
 }
 
 export async function getAdRow(ownerId: string, id: string) {
@@ -282,41 +301,119 @@ export async function getAdRow(ownerId: string, id: string) {
 export async function getAd(ownerId: string, id: string) {
   const row = await getAdRow(ownerId, id);
   if (!row) throw new ApiError(404, 'Advertisement not found.');
-  return serializeAd(row);
+  return serializeAd(row, await mediaForAdvertisement(id));
 }
+
+type WriteStatement = { sql: string; args: Array<string | number | null> };
+type PreparedMedia = AdMediaInput & { sortOrder: number };
 
 function assertMediaKey(ownerId: string, key: string) {
   if (!key.startsWith(`ads/${ownerId}/`) || key.includes('..') || key.length > 400) {
-    throw new ApiError(422, 'The uploaded image does not belong to this account.');
+    throw new ApiError(422, 'An uploaded file does not belong to this account.');
   }
+}
+
+/**
+ * Validates every attachment server-side. Existing rows keep their stored
+ * metadata; new uploads must exist in R2 with the declared type and size.
+ */
+async function prepareMedia(
+  ownerId: string,
+  advertisementId: string | null,
+  inputs: AdMediaInput[],
+  current: MediaRecord[] = [],
+): Promise<{ items: PreparedMedia[]; removedKeys: string[] }> {
+  const currentByKey = new Map(current.map((row) => [row.object_key, row]));
+  const requestedKeys = new Set(inputs.map((item) => item.key));
+  const items: PreparedMedia[] = [];
+  for (const [index, input] of inputs.entries()) {
+    assertMediaKey(ownerId, input.key);
+    const existing = currentByKey.get(input.key);
+    if (existing) {
+      const kind = existing.kind === 'video' ? 'video' : 'image';
+      if (kind !== input.type) throw new ApiError(422, 'The media type changed unexpectedly. Reload and try again.');
+      items.push({
+        key: existing.object_key,
+        type: kind,
+        mimeType: existing.mime_type,
+        size: Number(existing.size_bytes) || input.size,
+        altText: input.altText || existing.alt_text,
+        width: existing.width ?? input.width,
+        height: existing.height ?? input.height,
+        durationSeconds: existing.duration_seconds ?? input.durationSeconds,
+        sortOrder: index,
+      });
+      continue;
+    }
+    if (advertisementId && (await mediaBelongsToOtherAdvertisement(input.key, advertisementId))) {
+      throw new ApiError(409, 'That uploaded file is already attached to another advertisement.');
+    }
+    const verified = await verifyMediaObject({
+      key: input.key,
+      contentType: input.mimeType,
+      size: input.size,
+      kind: input.type,
+    });
+    items.push({ ...input, mimeType: verified.mimeType, size: verified.size, sortOrder: index });
+  }
+  return {
+    items,
+    removedKeys: current
+      .filter((row) => !requestedKeys.has(row.object_key))
+      .map((row) => row.object_key),
+  };
+}
+
+function mediaInsertStatements(advertisementId: string, items: PreparedMedia[], now: string): WriteStatement[] {
+  return items.map((item) => ({
+    sql: `INSERT INTO advertisement_media
+      (id, advertisement_id, kind, object_key, mime_type, size_bytes, sort_order,
+       alt_text, width, height, duration_seconds, is_public, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    args: [
+      newId(),
+      advertisementId,
+      item.type,
+      item.key,
+      item.mimeType,
+      item.size,
+      item.sortOrder,
+      String(item.altText || '').slice(0, 160),
+      item.width ?? null,
+      item.height ?? null,
+      item.durationSeconds ?? null,
+      now,
+      now,
+    ],
+  }));
 }
 
 export async function createAdvertisement(ownerId: string, input: AdInput): Promise<Ad> {
   if (input.freeAdStandingId) return createCompensatedAdvertisement(ownerId, input);
   const draft = input.draft === true;
   const businessName = String(input.businessName || '').trim().slice(0, 60);
-  // SMS is text-only: creative media is optional and never required to submit.
-  if (input.media) assertMediaKey(ownerId, input.media.key);
-
   const selectedPackage = getCurrentPackage(input.packageCode);
   if (!draft && !selectedPackage) {
     throw new ApiError(422, 'Choose an advertising package before submitting.');
   }
 
+  const media = input.media !== undefined ? await prepareMedia(ownerId, null, input.media) : { items: [], removedKeys: [] };
   const id = newId();
   const now = isoNow();
+  const slug = await allocateAdvertisementSlug(ownerId, input.title);
 
-  const statements: { sql: string; args: Array<string | number> }[] = [
+  const statements: WriteStatement[] = [
     {
       sql: `INSERT INTO advertisements
-        (id, owner_id, title, description, business_name, category, status, contact_phone, website_url,
+        (id, owner_id, title, description, slug, business_name, category, status, contact_phone, website_url,
          instagram_url, facebook_url, other_social_url, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         ownerId,
         input.title.trim(),
         input.message.trim(),
+        slug,
         businessName,
         input.category || 'General Products & Services',
         draft ? 'draft' : 'pending',
@@ -329,15 +426,8 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
         now,
       ],
     },
+    ...mediaInsertStatements(id, media.items, now),
   ];
-  if (input.media) {
-    statements.push({
-      sql: `INSERT INTO advertisement_media
-        (id, advertisement_id, kind, object_key, mime_type, size_bytes, sort_order, created_at)
-        VALUES (?, ?, 'image', ?, ?, ?, 0, ?)`,
-      args: [newId(), id, input.media.key, input.media.mimeType, input.media.size, now],
-    });
-  }
   // A campaign is created unpaid. Payment verification creates the
   // submission, so an unpaid advertisement can never reach the delivery queue.
   if (!draft && selectedPackage) {
@@ -345,6 +435,7 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
   }
 
   await batch(statements);
+  await markUploadsClaimed(ownerId, media.items.map((item) => item.key));
   if (!draft && selectedPackage) {
     await snapshotAdvertisementPricing(id).catch(() => undefined);
   }
@@ -359,8 +450,12 @@ async function snapshotAdvertisementPricing(advertisementId: string) {
     business_name: string;
     website_url: string;
     contact_phone: string;
+    username: string;
+    slug: string;
   }>(
-    'SELECT title, description, business_name, website_url, contact_phone FROM advertisements WHERE id = ?',
+    `SELECT a.title, a.description, a.business_name, a.website_url, a.contact_phone,
+            u.username, a.slug
+       FROM advertisements a JOIN users u ON u.id = a.owner_id WHERE a.id = ?`,
     [advertisementId],
   );
   const order = await getOrderByAd(advertisementId);
@@ -368,7 +463,8 @@ async function snapshotAdvertisementPricing(advertisementId: string) {
   const settings = await getSmsSettings();
   const estimate = estimateCampaign({
     businessName: ad.business_name,
-    adUrl: advertisementPublicUrl(advertisementId),
+    websiteUrl: ad.website_url,
+    adUrl: advertisementPublicUrl(ad.username, ad.slug),
     recipients: Number(order.target_reach) || 0,
     priceKobo: Number(order.amount_kobo) || 0,
     costPerPageKobo: settings.costPerPageKobo,
@@ -404,7 +500,7 @@ async function createCompensatedAdvertisement(ownerId: string, input: AdInput): 
   if (standing.status !== 'available') {
     throw new ApiError(409, 'This complimentary placement has already been used.');
   }
-  if (input.media) assertMediaKey(ownerId, input.media.key);
+  const media = input.media !== undefined ? await prepareMedia(ownerId, null, input.media) : { items: [], removedKeys: [] };
 
   const settings = await getSmsSettings();
   const businessName = String(input.businessName || '').trim().slice(0, 60);
@@ -412,10 +508,15 @@ async function createCompensatedAdvertisement(ownerId: string, input: AdInput): 
   const durationDays = Math.max(1, Number(standing.duration_days) || 7);
   const id = newId();
   const now = isoNow();
+  const slug = await allocateAdvertisementSlug(ownerId, input.title);
   const endsAt = campaignEnd(now, durationDays);
   const estimate = estimateCampaign({
     businessName,
-    adUrl: advertisementPublicUrl(id),
+    websiteUrl: input.websiteUrl,
+    adUrl: advertisementPublicUrl(
+      (await one<{ username: string }>('SELECT username FROM users WHERE id = ?', [ownerId]))?.username,
+      slug,
+    ),
     recipients: targetReach,
     priceKobo: 0,
     costPerPageKobo: settings.costPerPageKobo,
@@ -435,14 +536,15 @@ async function createCompensatedAdvertisement(ownerId: string, input: AdInput): 
     }
     await tx.execute({
       sql: `INSERT INTO advertisements
-        (id, owner_id, title, description, business_name, category, status, contact_phone, website_url,
+        (id, owner_id, title, description, slug, business_name, category, status, contact_phone, website_url,
          instagram_url, facebook_url, other_social_url, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         ownerId,
         input.title.trim(),
         input.message.trim(),
+        slug,
         businessName,
         input.category || 'General Products & Services',
         input.contactPhone,
@@ -454,13 +556,8 @@ async function createCompensatedAdvertisement(ownerId: string, input: AdInput): 
         now,
       ],
     });
-    if (input.media) {
-      await tx.execute({
-        sql: `INSERT INTO advertisement_media
-          (id, advertisement_id, kind, object_key, mime_type, size_bytes, sort_order, created_at)
-          VALUES (?, ?, 'image', ?, ?, ?, 0, ?)`,
-        args: [newId(), id, input.media.key, input.media.mimeType, input.media.size, now],
-      });
+    for (const statement of mediaInsertStatements(id, media.items, now)) {
+      await tx.execute(statement);
     }
     await tx.execute({
       // The legacy order table requires a positive amount. A complimentary
@@ -502,6 +599,7 @@ async function createCompensatedAdvertisement(ownerId: string, input: AdInput): 
     });
   });
 
+  await markUploadsClaimed(ownerId, media.items.map((item) => item.key));
   await recordCampaignEvent({
     advertisementId: id,
     eventType: 'compensation_applied',
@@ -535,10 +633,15 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
   if (order?.status === 'successful' && selectedPackage && selectedPackage.code !== order.package_code) {
     throw new ApiError(409, 'The package cannot be changed after payment.');
   }
-  if (input.media) assertMediaKey(ownerId, input.media.key);
+  const currentMedia = input.media !== undefined
+    ? await all<MediaRecord>('SELECT * FROM advertisement_media WHERE advertisement_id = ?', [id])
+    : [];
+  const preparedMedia = input.media !== undefined
+    ? await prepareMedia(ownerId, id, input.media, currentMedia)
+    : null;
 
   const now = isoNow();
-  const statements: { sql: string; args: Array<string | number> }[] = [
+  const statements: WriteStatement[] = [
     {
       sql: `UPDATE advertisements SET
         title = ?, description = ?, business_name = ?, category = ?, contact_phone = ?, website_url = ?,
@@ -560,18 +663,15 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
       ],
     },
   ];
-  if (input.media) {
-    statements.push(
-      { sql: 'DELETE FROM advertisement_media WHERE advertisement_id = ?', args: [id] },
-      {
-        sql: `INSERT INTO advertisement_media
-          (id, advertisement_id, kind, object_key, mime_type, size_bytes, sort_order, created_at)
-          VALUES (?, ?, 'image', ?, ?, ?, 0, ?)`,
-        args: [newId(), id, input.media.key, input.media.mimeType, input.media.size, now],
-      },
-    );
+  if (preparedMedia) {
+    statements.push({ sql: 'DELETE FROM advertisement_media WHERE advertisement_id = ?', args: [id] });
+    statements.push(...mediaInsertStatements(id, preparedMedia.items, now));
   }
   await batch(statements);
+  if (preparedMedia) {
+    await markUploadsClaimed(ownerId, preparedMedia.items.map((item) => item.key));
+    await deleteMediaObjects(preparedMedia.removedKeys);
+  }
 
   // A package change is only possible before payment, and updates the order
   // snapshot together with its amount and reach target.
@@ -690,6 +790,7 @@ export async function deleteAdvertisement(
   const now = isoNow();
   const order = await getOrderByAd(id);
   const hasHistory = Boolean(order) || Boolean(ad.submission_status) || Number(ad.sent_count) > 0;
+  const mediaKeys = await mediaKeysForAdvertisement(id);
 
   // A pure draft has no payment or delivery history, so removing it is safe.
   if (!hasHistory) {
@@ -698,6 +799,7 @@ export async function deleteAdvertisement(
       await tx.execute({ sql: 'DELETE FROM reviews WHERE advertisement_id = ?', args: [id] });
       await tx.execute({ sql: 'DELETE FROM advertisements WHERE id = ? AND owner_id = ?', args: [id, ownerId] });
     });
+    await deleteMediaObjects(mediaKeys);
     return { deleted: true, deactivated: false };
   }
 
@@ -728,7 +830,11 @@ export async function deleteAdvertisement(
         WHERE advertisement_id = ? AND campaign_status IN ('scheduled','active')`,
       args: [now, id],
     });
+    // The public page is gone, so its creative can be removed. Payment and
+    // delivery records are preserved independently of the media rows.
+    await tx.execute({ sql: 'DELETE FROM advertisement_media WHERE advertisement_id = ?', args: [id] });
   });
+  await deleteMediaObjects(mediaKeys);
   await abandonOrder(id);
   await recordCampaignEvent({
     advertisementId: id,

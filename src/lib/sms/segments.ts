@@ -134,6 +134,11 @@ export function composeAdvertisementSms(input: {
 }) {
   const name = truncate(input.businessName || 'Quick Ads', 32) || 'Quick Ads';
   const url = String(input.adUrl || '').trim();
-  // Promotional SMS must always carry an opt-out instruction.
-  return `Hi, I'm ${name}. A special offer for you: ${url} Reply STOP to opt out`;
+  const website = String(input.websiteUrl || '').trim();
+  const websiteLink = website
+    ? (/^https?:\/\//i.test(website) ? website : `https://${website}`)
+    : '';
+  // Promotional SMS must always carry the public advertisement link and an
+  // opt-out instruction. The full creative lives on the linked page.
+  return `Hi! We're ${name}. We'd love you to see our latest offer.${websiteLink ? ` Visit our website: ${websiteLink}.` : ''} See our advertisement here: ${url} Reply STOP to opt out`;
 }

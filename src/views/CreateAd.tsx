@@ -8,19 +8,17 @@ import {
   CreditCard,
   Gift,
   Globe,
-  ImagePlus,
   Lock,
   MessageSquare,
   Phone,
   Signal,
   Smartphone,
-  UploadCloud,
-  X,
 } from 'lucide-react';
 import { Button, Card, CardBody, Chip, Input, Select, SelectItem, Textarea } from '@heroui/react';
 import { PageHeader, Panel } from '@/components/ui';
 import QuickAdsBanner from '@/components/QuickAdsBanner';
 import { PackageSelector } from '@/components/PackageSelector';
+import { MediaEditor, type MediaDraft } from '@/components/MediaEditor';
 import { DISCOVERY_CATEGORIES } from '@/lib/constants';
 import { useStore } from '@/lib/store';
 import {
@@ -70,11 +68,6 @@ type PreviewResponse = {
   };
 };
 
-function fileSize(bytes: number) {
-  if (!bytes) return '';
-  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
-}
-
 export default function CreateAd({ freeStandingId }: { freeStandingId?: string }) {
   const params = useParams<{ id?: string }>();
   const id = params?.id;
@@ -89,9 +82,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState('');
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [media, setMedia] = useState<MediaDraft[]>([]);
   const [smsPreview, setSmsPreview] = useState<PreviewResponse | null>(null);
   const [standing, setStanding] = useState<CompensationStanding | null>(null);
 
@@ -126,7 +117,19 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
       // Retired package codes are mapped to their current tier, so an unpaid
       // old checkout is priced from the live catalogue.
       setPackageCode(normalizePackageCode(existing.package?.code));
-      setPreview(existing.mediaUrl || '');
+      setMedia(
+        existing.media.map((item) => ({
+          localId: item.id,
+          key: item.key,
+          url: item.url,
+          type: item.type,
+          mimeType: item.mimeType,
+          size: item.size,
+          progress: 100,
+          status: 'ready' as const,
+          persisted: true,
+        })),
+      );
       setInitialized(true);
     }
   }, [existing, id, initialized, profile.business]);
@@ -176,6 +179,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           businessName: form.businessName,
+          websiteUrl: form.websiteUrl,
           title: form.title,
           message: form.message,
           packageCode: packageCode || undefined,
@@ -187,7 +191,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
         .catch(() => undefined);
     }, 450);
     return () => clearTimeout(timer);
-  }, [form.businessName, form.title, form.message, packageCode, id]);
+  }, [form.businessName, form.websiteUrl, form.title, form.message, packageCode, id]);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -199,77 +203,6 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
         return next;
       });
     }
-  };
-
-  const releasePreview = () => {
-    if (preview.startsWith('blob:')) URL.revokeObjectURL(preview);
-  };
-
-  const pickMedia = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = event.target.files?.[0];
-    if (!selected) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(selected.type)) {
-      setServerError('Use a JPEG, PNG or WebP image.');
-      return;
-    }
-    if (selected.size > 10 * 1024 * 1024) {
-      setServerError('Images must be smaller than 10 MB.');
-      return;
-    }
-    setServerError('');
-    setFile(selected);
-    releasePreview();
-    setPreview(URL.createObjectURL(selected));
-    event.target.value = '';
-  };
-
-  const clearMedia = () => {
-    releasePreview();
-    setFile(null);
-    setPreview(existing?.mediaUrl || '');
-    setUploadProgress(0);
-  };
-
-  const uploadMedia = async () => {
-    if (!file) return undefined;
-    setUploadProgress(1);
-    const presign = await fetch('/api/uploads/presign', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ filename: file.name, contentType: file.type, size: file.size, namespace: 'ads' }),
-    });
-    const upload = (await presign.json()) as {
-      uploadUrl?: string;
-      key?: string;
-      kind?: 'image' | 'video';
-      error?: string;
-    };
-    if (!presign.ok || !upload.uploadUrl || !upload.key) {
-      throw new Error(upload.error || 'Could not prepare the media upload.');
-    }
-    await new Promise<void>((resolve, reject) => {
-      const request = new XMLHttpRequest();
-      request.open('PUT', upload.uploadUrl as string);
-      request.setRequestHeader('content-type', file.type);
-      request.upload.onprogress = (event) => {
-        if (event.lengthComputable) {
-          setUploadProgress(Math.max(1, Math.min(99, Math.round((event.loaded / event.total) * 100))));
-        }
-      };
-      request.onload = () => {
-        if (request.status >= 200 && request.status < 300) resolve();
-        else reject(new Error('Media upload failed. Check the storage bucket CORS configuration.'));
-      };
-      request.onerror = () =>
-        reject(
-          new Error(
-            'The image could not be uploaded because the storage bucket did not allow this site. Ask Quick Ads support to check the R2 CORS rule.',
-          ),
-        );
-      request.send(file);
-    });
-    setUploadProgress(100);
-    return { key: upload.key, type: 'image' as const, mimeType: file.type, size: file.size };
   };
 
   const validateForm = () => {
@@ -310,13 +243,28 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
       setServerError('Choose an advertising package to continue.');
       return;
     }
+    if (media.some((item) => item.status === 'uploading')) {
+      setServerError('Wait for every media upload to finish before saving.');
+      return;
+    }
+    if (media.some((item) => item.status === 'error')) {
+      setServerError('Remove or retry the media files that failed to upload.');
+      return;
+    }
     setBusy(true);
     setServerError('');
     try {
-      const media = await uploadMedia();
+      const uploadedMedia = media
+        .filter((item) => item.status === 'ready' && item.key)
+        .map((item) => ({
+          key: item.key as string,
+          type: item.type,
+          mimeType: item.mimeType,
+          size: item.size,
+        }));
       const payload: AdInput = {
         ...form,
-        ...(media ? { media } : {}),
+        media: uploadedMedia,
         // A paid or grandfathered campaign keeps the package it was bought
         // with; only an unpaid checkout may choose or change one.
         ...(needsPayment && packageCode ? { packageCode } : {}),
@@ -360,7 +308,6 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
       toast.error(message);
     } finally {
       setBusy(false);
-      setUploadProgress(0);
     }
   };
 
@@ -386,16 +333,16 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
     form.title.trim().length >= 3 &&
     form.message.trim().length >= 10 &&
     form.contactPhone.trim().length > 0;
-  const canSubmit = detailsComplete && (compensated || !needsPayment || Boolean(packageCode));
+  const mediaBusy = media.some((item) => item.status === 'uploading');
+  const mediaFailed = media.some((item) => item.status === 'error');
+  const canSubmit = detailsComplete && (compensated || !needsPayment || Boolean(packageCode)) && !mediaBusy && !mediaFailed;
   const submitLabel = compensated
     ? 'Submit complimentary advertisement'
     : needsPayment
       ? 'Continue to payment'
       : 'Save changes';
-  const landingImage = preview || existing?.mediaUrl || '';
-  const previewBody =
-    smsPreview?.sms.body.replace(/\/a\/[0-9a-f-]{36}/i, '/a/your-advertisement') ||
-    'Your message introduction will appear here.';
+  const landingImage = media.find((item) => item.type === 'image' && item.status === 'ready')?.url || '';
+  const previewBody = smsPreview?.sms.body || 'Your message introduction will appear here.';
   const price = compensated
     ? 0
     : selectedPackage?.price ?? (existing?.package?.price || 0);
@@ -429,7 +376,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
       <PageHeader
         eyebrow={existing ? 'Edit campaign' : compensated ? 'Complimentary placement' : 'New campaign'}
         title={existing ? 'Edit your advertisement' : 'Create an advertisement'}
-        subtitle="Choose a package at the top, add your creative and pay once. Quick Ads distributes your advertisement to real phones across Nigeria."
+        subtitle="Choose a package at the top, add your photos and videos, then pay once. Quick Ads distributes your advertisement to real phones across Nigeria."
       />
 
       {compensated ? (
@@ -492,72 +439,8 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
-          <Panel title="Advertisement image" action={<span className="text-xs text-default-500">Optional</span>}>
-            <div className="flex flex-col gap-4 sm:flex-row">
-              <label className="group relative flex min-h-[168px] flex-1 cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-large border border-dashed border-default-300 bg-default-50 px-5 py-6 text-center transition-colors hover:border-primary/60 hover:bg-orange-50/40">
-                {preview ? (
-                  <>
-                    <img src={preview} alt="Advertisement creative preview" className="max-h-52 rounded-medium object-contain" />
-                    <span className="absolute inset-x-0 bottom-0 bg-black/55 py-1.5 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
-                      Click to replace
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="grid h-11 w-11 place-items-center rounded-full bg-white text-primary shadow-sm">
-                      <ImagePlus className="h-5 w-5" />
-                    </span>
-                    <p className="text-sm font-medium">Add a creative</p>
-                    <p className="text-xs text-default-500">JPG, PNG or WebP · up to 10 MB</p>
-                  </>
-                )}
-                <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={pickMedia} />
-              </label>
-
-              <div className="flex w-full flex-col gap-2 sm:w-52">
-                <p className="text-sm font-medium">Your creative</p>
-                <p className="text-xs leading-relaxed text-default-500">
-                  The image appears on your public advertisement page. The text message is a short introduction that links to it.
-                </p>
-                {file ? (
-                  <div className="rounded-medium border border-default-200 bg-background px-3 py-2">
-                    <div className="flex items-start gap-2">
-                      <UploadCloud className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-medium">{file.name}</p>
-                        <p className="text-[11px] text-default-500">{fileSize(file.size)}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={clearMedia}
-                        aria-label="Remove selected image"
-                        className="text-default-400 transition-colors hover:text-danger"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    {uploadProgress > 0 && uploadProgress < 100 && (
-                      <div className="mt-2">
-                        <div className="h-1.5 overflow-hidden rounded-full bg-default-100">
-                          <div
-                            className="h-full rounded-full bg-primary transition-[width] duration-200"
-                            style={{ width: `${uploadProgress}%` }}
-                          />
-                        </div>
-                        <p className="mt-1 text-[11px] text-default-500">Uploading {uploadProgress}%</p>
-                      </div>
-                    )}
-                    {uploadProgress === 100 && <p className="mt-1 text-[11px] text-success-600">Uploaded</p>}
-                  </div>
-                ) : preview ? (
-                  <p className="rounded-medium border border-default-200 bg-background px-3 py-2 text-xs text-default-500">
-                    Current image saved with this advertisement. Choose a new file to replace it.
-                  </p>
-                ) : (
-                  <p className="text-xs text-default-400">No image selected yet.</p>
-                )}
-              </div>
-            </div>
+          <Panel title="Advertisement media" action={<span className="text-xs text-default-500">Optional</span>}>
+            <MediaEditor value={media} onChange={setMedia} disabled={busy} />
           </Panel>
 
           <Panel title="Advertisement details">

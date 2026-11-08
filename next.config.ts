@@ -13,6 +13,13 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     '/*': ['./db/migrations/**/*'],
   },
+  async rewrites() {
+    return [
+      // Public links use the readable /@username/ad/slug form. The app route
+      // lives under /p so the @ segment stays out of the filesystem router.
+      { source: '/@:username/ad/:slug', destination: '/p/:username/:slug' },
+    ];
+  },
   poweredByHeader: false,
 };
 

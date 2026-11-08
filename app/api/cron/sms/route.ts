@@ -1,6 +1,7 @@
 import { type NextRequest } from 'next/server';
 import { errorResponse, json, timingSafeEqualText } from '@/lib/api';
 import { runSmsDispatch, syncProviderDeliveryReports } from '@/lib/db/submissions';
+import { cleanupAbandonedUploads } from '@/lib/db/media';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,7 +32,8 @@ async function handle(request: NextRequest) {
 
   const dispatch = await runSmsDispatch({ callbackUrl });
   const reports = await syncProviderDeliveryReports(10).catch(() => ({ checked: 0, updated: 0 }));
-  return json({ dispatch, reports });
+  const uploads = await cleanupAbandonedUploads(25).catch(() => ({ checked: 0, removed: 0 }));
+  return json({ dispatch, reports, uploads });
 }
 
 export async function GET(request: NextRequest) {

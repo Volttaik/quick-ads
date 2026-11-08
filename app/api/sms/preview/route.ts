@@ -7,12 +7,15 @@ import { countEligibleContacts } from '@/lib/db/contacts';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { PACKAGE_CODES, getPackage } from '@/lib/packages';
 import { appBaseUrl, advertisementPublicUrl } from '@/lib/public-url';
+import { getAdvertisementPublicLink } from '@/lib/db/public-links';
+import { slugify } from '@/lib/identity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const schema = z.object({
   businessName: z.string().max(60).optional(),
+  websiteUrl: z.string().max(300).optional(),
   title: z.string().max(200).default(''),
   message: z.string().max(2000).default(''),
   packageCode: z.enum(PACKAGE_CODES).optional(),
@@ -36,11 +39,15 @@ export async function POST(request: NextRequest) {
     const recipients = await countEligibleContacts(input.advertisementId);
 
     const adUrl = input.advertisementId
-      ? advertisementPublicUrl(input.advertisementId)
-      : `${appBaseUrl()}/a/00000000-0000-4000-8000-000000000000`;
+      ? await getAdvertisementPublicLink(input.advertisementId)
+      : advertisementPublicUrl(
+          user.username,
+          slugify(input.title || 'your-advertisement', 'your-advertisement', 72),
+        );
 
     const estimate = estimateCampaign({
       businessName: input.businessName || user.business || user.name,
+      websiteUrl: input.websiteUrl,
       adUrl,
       recipients: selected ? selected.targetReach : recipients,
       priceKobo: selected ? Math.round(selected.price * 100) : 0,

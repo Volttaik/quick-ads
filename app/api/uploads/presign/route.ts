@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ApiError, assertSameOrigin, clientKey, errorResponse, json, parseBody, rateLimit } from '@/lib/api';
 import { getSessionUser } from '@/lib/auth/session';
 import { createUploadUrl } from '@/lib/storage/r2';
+import { isoNow, newId, run } from '@/lib/db/client';
 
 export const runtime = 'nodejs';
 
@@ -34,7 +35,14 @@ export async function POST(request: NextRequest) {
       kind,
       namespace: input.namespace,
     });
-    return json({ ...upload, kind }, 201);
+    const uploadId = newId();
+    await run(
+      `INSERT INTO media_upload_intents
+        (id, owner_id, object_key, namespace, kind, mime_type, size_bytes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [uploadId, user.id, upload.key, input.namespace ?? 'ads', kind, input.contentType, input.size, isoNow()],
+    );
+    return json({ ...upload, kind, uploadId }, 201);
   } catch (error) {
     return errorResponse(error);
   }

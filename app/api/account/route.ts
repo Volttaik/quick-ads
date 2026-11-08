@@ -2,7 +2,8 @@ import { type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { ApiError, assertSameOrigin, errorResponse, json, parseBody, rateLimit, clientKey } from '@/lib/api';
 import { destroySession, findUserById, getSessionUser, verifyPassword } from '@/lib/auth/session';
-import { transaction } from '@/lib/db/client';
+import { all, transaction } from '@/lib/db/client';
+import { deleteMediaObjects } from '@/lib/storage/r2';
 
 export const runtime = 'nodejs';
 
@@ -20,6 +21,12 @@ export async function DELETE(request: NextRequest) {
       throw new ApiError(403, 'That password is incorrect.');
     }
 
+    const media = await all<{ object_key: string }>(
+      `SELECT m.object_key FROM advertisement_media m
+        JOIN advertisements a ON a.id = m.advertisement_id
+       WHERE a.owner_id = ?`,
+      [user.id],
+    );
     await transaction(async (tx) => {
       await tx.execute({ sql: 'DELETE FROM advertisement_submissions WHERE owner_id = ?', args: [user.id] });
       await tx.execute({ sql: 'DELETE FROM reviews WHERE owner_id = ?', args: [user.id] });
@@ -27,6 +34,7 @@ export async function DELETE(request: NextRequest) {
       await tx.execute({ sql: 'DELETE FROM advertisements WHERE owner_id = ?', args: [user.id] });
       await tx.execute({ sql: 'DELETE FROM users WHERE id = ?', args: [user.id] });
     });
+    await deleteMediaObjects(media.map((item) => item.object_key));
     await destroySession();
     return json({ ok: true });
   } catch (error) {

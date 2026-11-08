@@ -129,12 +129,15 @@ export default function Profile() {
             <span className="absolute bottom-1 right-1 grid h-7 w-7 place-items-center rounded-medium bg-primary text-white">{uploading ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Camera className="h-3.5 w-3.5" />}</span>
             <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={uploading} onChange={(event) => void uploadAvatar(event)} />
           </label>
-          <div className="flex-1"><h1 className="text-2xl font-semibold tracking-tight">{profile.name}</h1><p className="text-sm text-default-500">{profile.business}</p>
+          <div className="flex-1"><h1 className="text-2xl font-semibold tracking-tight">{profile.name}</h1><p className="text-sm text-default-500">{profile.business}</p><p className="mt-0.5 text-xs text-default-400">@{profile.username}</p>
             <div className="mt-2 flex flex-wrap gap-4 text-xs text-default-500"><span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{profile.location || 'No location'}</span><span className="flex items-center gap-1"><Phone className="h-3.5 w-3.5" />{profile.whatsapp || 'No number'}</span><span className="flex items-center gap-1"><Mail className="h-3.5 w-3.5" />{profile.email}</span></div></div>
           <div className="flex gap-8">{[ads.length, ads.filter((ad) => ad.status === 'published').length, reviews.length].map((value, index) => <div key={index}><p className="text-xl font-semibold">{value}</p><p className="text-xs text-default-500">{['Ads', 'Live', 'Reviews'][index]}</p></div>)}</div>
         </CardBody>
       </Card>
       <Panel title="Profile details">
+        <div className="mb-5 rounded-medium border border-default-200 bg-default-50 px-3 py-2 text-xs text-default-500">
+          Your advertisement links use <span className="font-medium text-foreground">@{profile.username}</span>. This public identity stays stable so shared links keep working.
+        </div>
         <div className="grid gap-5 md:grid-cols-2">{field('name', 'Full name')}{field('business', 'Business name')}{field('email', 'Email')}{field('whatsapp', 'Phone number')}{field('phone', 'Phone')}{field('location', 'Location')}</div>
         <Textarea className="mt-5" label="Bio" labelPlacement="outside" variant="bordered" value={form.bio} onValueChange={(value) => set('bio', value)} maxLength={500} />
         <p className="mt-1 text-xs text-default-400">Email addresses are tied to your login and cannot be changed here.</p>

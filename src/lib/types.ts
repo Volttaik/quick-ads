@@ -134,6 +134,8 @@ export type CampaignReport = {
 export type Profile = {
   id: string;
   name: string;
+  /** Stable public identity used in /@username advertisement links. */
+  username: string;
   email: string;
   phone: string;
   business: string;
@@ -145,10 +147,29 @@ export type Profile = {
   isAdmin?: boolean;
 };
 
+export type AdMedia = {
+  id: string;
+  key: string;
+  url: string;
+  type: 'image' | 'video';
+  mimeType: string;
+  size: number;
+  sortOrder: number;
+  altText: string;
+  width: number | null;
+  height: number | null;
+  durationSeconds: number | null;
+};
+
 export type Ad = {
   id: string;
   title: string;
   message: string;
+  /** Public identity and stable slug used in the shareable URL. */
+  username: string;
+  slug: string;
+  /** Every uploaded image/video in the advertiser's chosen order. */
+  media: AdMedia[];
   /** Advertiser name shown in the SMS introduction and public page. */
   businessName: string;
   /** Public, logged-out landing page for this advertisement. */
@@ -227,13 +248,24 @@ export type AdInput = {
   instagramUrl?: string;
   facebookUrl?: string;
   otherSocialUrl?: string;
-  media?: { key: string; type: 'image'; mimeType: string; size: number };
+  media?: AdMediaInput[];
   /** Advertising package purchased for this campaign. */
   packageCode?: PackageCode;
   /** Saves the advertisement without queueing it for distribution. */
   draft?: boolean;
   /** Consumes a claimed Free Ad Standing instead of starting a payment. */
   freeAdStandingId?: string;
+};
+
+export type AdMediaInput = {
+  key: string;
+  type: 'image' | 'video';
+  mimeType: string;
+  size: number;
+  altText?: string;
+  width?: number;
+  height?: number;
+  durationSeconds?: number;
 };
 
 export type CompensationStanding = {

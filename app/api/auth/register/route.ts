@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ApiError, assertSameOrigin, clientKey, errorResponse, json, parseBody, rateLimit } from '@/lib/api';
 import { createSession, findUserByEmail, hashPassword, normalizeEmail, toProfile } from '@/lib/auth/session';
 import { isoNow, newId, run } from '@/lib/db/client';
+import { allocateUsername } from '@/lib/db/identity';
 import { sendWelcomeEmail } from '@/lib/email/resend';
 
 export const runtime = 'nodejs';
@@ -28,10 +29,11 @@ export async function POST(request: NextRequest) {
     const now = isoNow();
     const passwordHash = await hashPassword(input.password);
     const digits = input.whatsapp.replace(/\D/g, '');
+    const username = await allocateUsername(input.business, input.name);
     await run(
-      `INSERT INTO users (id, email, password_hash, name, business, whatsapp, phone, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, email, passwordHash, input.name.trim(), input.business.trim(), digits, digits, now, now],
+      `INSERT INTO users (id, email, password_hash, name, username, business, whatsapp, phone, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, email, passwordHash, input.name.trim(), username, input.business.trim(), digits, digits, now, now],
     );
     await run(
       `INSERT INTO user_preferences

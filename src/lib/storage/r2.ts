@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { ApiError } from '@/lib/api';
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, VIDEO_TYPES } from '@/lib/constants';
@@ -56,7 +56,7 @@ export function validateMedia(contentType: string, size: number, kind: 'image' |
       throw new ApiError(422, 'Use an MP4, MOV or WebM video.');
     }
     if (size <= 0 || size > MAX_VIDEO_BYTES) {
-      throw new ApiError(422, 'Videos must be smaller than 100 MB.');
+      throw new ApiError(422, 'Each video must be 50 MB or smaller.');
     }
   }
   return extensionFor[contentType];
@@ -82,6 +82,47 @@ export async function createUploadUrl(options: {
   });
   const uploadUrl = await getSignedUrl(client(), command, { expiresIn: 10 * 60 });
   return { key, uploadUrl, publicUrl: publicMediaUrl(key) };
+}
+
+/** Confirms the object the browser uploaded matches the declared type and size. */
+export async function verifyMediaObject(input: {
+  key: string;
+  contentType: string;
+  size: number;
+  kind: 'image' | 'video';
+}) {
+  const config = storageConfig();
+  const head = await client().send(
+    new HeadObjectCommand({ Bucket: config.bucket, Key: input.key }),
+  );
+  const actualSize = Number(head.ContentLength);
+  if (!Number.isFinite(actualSize) || actualSize <= 0) {
+    throw new ApiError(422, 'The uploaded file could not be verified. Upload it again.');
+  }
+  if (actualSize !== input.size) {
+    throw new ApiError(422, 'The uploaded file size did not match the upload request. Upload it again.');
+  }
+  const actualType = String(head.ContentType || '').split(';')[0].trim().toLowerCase();
+  if (actualType && actualType !== input.contentType.toLowerCase()) {
+    throw new ApiError(422, 'The uploaded file type did not match the upload request.');
+  }
+  validateMedia(input.contentType, actualSize, input.kind);
+  return { size: actualSize, mimeType: input.contentType };
+}
+
+export async function deleteMediaObject(key: string) {
+  if (!key || key.includes('..') || key.length > 500) throw new ApiError(400, 'Invalid media key.');
+  const config = storageConfig();
+  await client().send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
+}
+
+/** Best-effort cleanup: a storage failure must not roll back a database change. */
+export async function deleteMediaObjects(keys: Array<string | null | undefined>) {
+  if (!storageIsConfigured()) return;
+  await Promise.all(
+    [...new Set(keys.filter((key): key is string => Boolean(key)))]
+      .map((key) => deleteMediaObject(key).catch(() => undefined)),
+  );
 }
 
 export function publicMediaUrl(key: string | null | undefined) {
