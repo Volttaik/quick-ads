@@ -148,14 +148,15 @@ export function composeAdvertisementSms(input: {
   const url = String(input.adUrl || '').trim();
   const website = smsWebsite(input.websiteUrl);
   const custom = String(input.smsMessage || '').trim();
-  // The advertiser's copy is the body; the sender name, the advertisement
-  // link and the opt-out are always appended so every message identifies
-  // itself, links to the full advertisement and can be stopped.
+  // The advertiser's copy is the body; the sender name and the advertisement
+  // link are always appended so every message identifies itself and links to
+  // the full advertisement. No reply-based opt-out is advertised: the sender
+  // ID is one-way, so a recipient's reply never reaches us.
   const introduction = custom
     ? `${name}: ${custom}`
     : `Hi! We're ${name}. We'd love you to check out our latest offer.`;
   const site = website ? ` Visit our website: ${website}.` : '';
-  return `${introduction}${site} See our ad: ${url} Reply STOP to opt out`;
+  return `${introduction}${site} See our ad: ${url}`;
 }
 
 /** Shortens a stored website to a clean absolute URL, or drops it entirely. */

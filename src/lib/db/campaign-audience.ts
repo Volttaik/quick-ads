@@ -217,7 +217,9 @@ async function networkCandidates(campaign: CampaignRef, limit: number, settings:
           SELECT 1 FROM sms_messages recent
            WHERE recent.phone = c.phone
              AND recent.status IN ('submitted','accepted','delivered')
-             AND recent.submitted_at >= ?
+             -- created_at is the fallback so a row whose submitted_at never
+             -- landed still blocks the number for the full two days.
+             AND COALESCE(recent.submitted_at, recent.created_at) >= ?
         )
         AND (? <= 0 OR (
           SELECT COUNT(*) FROM sms_messages today
@@ -295,6 +297,13 @@ export async function selectPlannedRecipients(input: {
           SELECT 1 FROM sms_messages mine
            WHERE mine.submission_id = cr.submission_id AND mine.phone = cr.phone
         )
+        -- A message already queued or submitting to this number belongs to
+        -- another campaign that is delivering right now.
+        AND NOT EXISTS (
+          SELECT 1 FROM sms_messages inflight
+           WHERE inflight.phone = cr.phone
+             AND inflight.status IN ('queued', 'submitting')
+        )
         AND (
           cr.source = 'personal'
           OR (${consentClause} AND ${approvalClause} AND c.dnd_status <> 'registered')
@@ -309,7 +318,7 @@ export async function selectPlannedRecipients(input: {
           SELECT 1 FROM sms_messages recent
            WHERE recent.phone = cr.phone
              AND recent.status IN ('submitted','accepted','delivered')
-             AND recent.submitted_at >= ?
+             AND COALESCE(recent.submitted_at, recent.created_at) >= ?
         )
         AND (? <= 0 OR (
           SELECT COUNT(*) FROM sms_messages today

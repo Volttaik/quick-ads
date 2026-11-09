@@ -71,7 +71,9 @@ export async function getSmsSettings(): Promise<SmsSettings> {
     hourlySendLimit: Math.max(1, Number(row.hourly_send_limit) || 300),
     batchSize: Math.min(200, Math.max(1, Number(row.batch_size) || 25)),
     maxAttempts: Math.min(10, Math.max(1, Number(row.max_attempts) || 3)),
-    minSpacingHours: Math.max(1, Number(row.min_spacing_hours) || 48),
+    // Two days is a hard floor: no number may receive another advertisement
+    // inside 48 hours, whatever a stored setting or admin edit asks for.
+    minSpacingHours: Math.max(48, Number(row.min_spacing_hours) || 48),
     dailyAdLimit: Math.min(10, Math.max(0, Number(row.daily_ad_limit) || 0)),
     weeklyAdLimit: Math.min(20, Math.max(1, Number(row.weekly_ad_limit) || 3)),
     requireConsent: Number(row.require_consent) === 1,
@@ -99,7 +101,7 @@ export async function updateSmsSettings(input: Partial<Omit<SmsSettings, 'update
       Math.round(next.hourlySendLimit),
       Math.round(next.batchSize),
       Math.round(next.maxAttempts),
-      Math.round(next.minSpacingHours),
+      Math.max(48, Math.round(next.minSpacingHours)),
       Math.round(next.dailyAdLimit),
       Math.round(next.weeklyAdLimit),
       next.requireConsent ? 1 : 0,

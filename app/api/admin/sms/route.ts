@@ -43,7 +43,7 @@ const settingsSchema = z.object({
   dailySendLimit: z.number().int().min(1).max(100000).optional(),
   hourlySendLimit: z.number().int().min(1).max(20000).optional(),
   maxAttempts: z.number().int().min(1).max(10).optional(),
-  minSpacingHours: z.number().int().min(1).max(720).optional(),
+  minSpacingHours: z.number().int().min(48).max(720).optional(),
   dailyAdLimit: z.number().int().min(0).max(10).optional(),
   weeklyAdLimit: z.number().int().min(1).max(20).optional(),
   requireConsent: z.boolean().optional(),

@@ -146,7 +146,7 @@ The message is deliberately short; the full advertisement lives on the landing
 page. The advertiser name is always used when available:
 
 ```
-Hi, I'm <Business Name>. A special offer for you: <APP_URL>/a/<id> Reply STOP to opt out
+<Business Name>: <advertiser copy> See our ad: <APP_URL>/a/<id>
 ```
 
 - GSM-7 and Unicode detection happens before sending.
@@ -155,8 +155,12 @@ Hi, I'm <Business Name>. A special offer for you: <APP_URL>/a/<id> Reply STOP to
 - Unicode: 70 characters for one page, 67 per page after that.
 - The exact page count and the public link are shown in the preview before
   payment or submission. No advertising copy is silently truncated.
-- Promotional messages always include an opt-out instruction, and its length is
-  included in the page/cost estimate.
+- Messages do not advertise a reply opt-out: the sender ID is one-way and
+  replies are not delivered, so telling a recipient to reply STOP would be
+  misleading. Opt-out state still comes from the suppression list, DND
+  registration and contact consent, and every send re-checks it.
+- The same number never receives an advertisement within 48 hours; two days is
+  a hard floor enforced in code, not only a configurable setting.
 
 ## Recipient eligibility
 
