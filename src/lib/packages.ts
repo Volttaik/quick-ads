@@ -4,8 +4,8 @@
  * checkout, payment verification, compensation and reporting code all read
  * from here.
  *
- * Pricing rule: 100 messages cost ₦1,000, and every additional 100 messages
- * cost another ₦1,000. Adding a larger package is one row in TIER_DEFINITIONS:
+ * Pricing rule: 100 messages cost ₦2,000, and every additional 100 messages
+ * cost another ₦2,000. Adding a larger package is one row in TIER_DEFINITIONS:
  * its quantity and price are derived, never duplicated.
  *
  * An order snapshots the package it was created with, so changing a price
@@ -17,7 +17,7 @@ export const CURRENCY = 'NGN';
 export const MESSAGES_PER_UNIT = 100;
 
 /** Price of one pricing unit, in naira. */
-export const PRICE_PER_UNIT_NAIRA = 1000;
+export const PRICE_PER_UNIT_NAIRA = 2000;
 
 /**
  * Internal SMS page cost used for margin reporting, in kobo per page. The real

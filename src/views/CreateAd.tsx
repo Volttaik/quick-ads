@@ -59,6 +59,7 @@ function emptyForm() {
     businessName: '',
     title: '',
     message: '',
+    smsMessage: '',
     category: 'General Products & Services',
     contactPhone: '',
     websiteUrl: '',
@@ -76,8 +77,11 @@ type PreviewResponse = {
     encoding: 'gsm7' | 'unicode';
     characters: number;
     pages: number;
+    unicode: boolean;
     remainingOnPage: number;
     publicUrl: string;
+    maxPages: number;
+    maxCharacters: number;
   };
   audience?: {
     quantity: number;
@@ -175,6 +179,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
         businessName: existing.businessName || profile.business || '',
         title: existing.title,
         message: existing.message,
+        smsMessage: existing.smsMessage || '',
         category: existing.category || 'General Products & Services',
         contactPhone: existing.contactPhone,
         websiteUrl: existing.websiteUrl,
@@ -250,6 +255,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
           businessName: form.businessName,
           title: form.title,
           message: form.message,
+          smsMessage: form.smsMessage,
           packageCode: packageCode || undefined,
           advertisementId: id,
         }),
@@ -259,7 +265,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
         .catch(() => undefined);
     }, 450);
     return () => clearTimeout(timer);
-  }, [form.businessName, form.title, form.message, packageCode, id]);
+  }, [form.businessName, form.title, form.message, form.smsMessage, packageCode, id]);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -418,6 +424,10 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
     if (form.businessName.trim().length < 2) fields.businessName = 'Enter your business or sender name';
     if (form.title.trim().length < 3) fields.title = 'Give your advertisement a title';
     if (form.message.trim().length < 10) fields.message = 'Add at least 10 characters';
+    if ((smsPreview?.sms.pages ?? 0) > 2) {
+      fields.smsMessage =
+        'Shorten the SMS text so the whole message fits two pages. The full description stays on your ad page.';
+    }
     if (!form.contactPhone.trim()) {
       fields.contactPhone = 'Enter the contact phone number';
     } else {
@@ -536,7 +546,11 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
     form.title.trim().length >= 3 &&
     form.message.trim().length >= 10 &&
     form.contactPhone.trim().length > 0;
-  const canSubmit = detailsComplete && (compensated || !needsPayment || Boolean(packageCode));
+  // A message over two pages would be billed as extra pages and is rejected on
+  // save, so the customer is stopped here with the same rule.
+  const smsTooLong = (smsPreview?.sms.pages ?? 0) > 2;
+  const canSubmit =
+    detailsComplete && !smsTooLong && (compensated || !needsPayment || Boolean(packageCode));
   const submitLabel = compensated
     ? 'Submit complimentary advertisement'
     : needsPayment
@@ -589,7 +603,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
             <p className="text-sm font-semibold text-success-800">Your complimentary placement is ready</p>
             <p className="text-sm text-success-700">
               {standing
-                ? `${standing.packageName} · ${formatMessages(standing.targetReach)} messages over ${standing.durationDays} days.`
+                ? `${standing.packageName} · ${formatMessages(standing.targetReach)} messages, delivered immediately.`
                 : 'It uses the package from your affected purchase.'}{' '}
               Complete this advertisement and submit it — no payment is required.
             </p>
@@ -612,7 +626,7 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
               <div className="min-w-0">
                 <p className="font-semibold">{existing.package.name}</p>
                 <p className="text-sm text-default-500">
-                  {formatMessages(existing.package.targetReach)} messages · {existing.package.durationDays}-day distribution
+                  {formatMessages(existing.package.targetReach)} messages · immediate delivery
                 </p>
               </div>
               <div className="text-right">
@@ -830,10 +844,28 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
                 ))}
               </Select>
               <Textarea
-                label="Advertisement description"
+                label="SMS text (what recipients receive)"
                 labelPlacement="outside"
+                placeholder="e.g. Fresh pepper sauce, 20% off this week only."
+                description={
+                  smsPreview
+                    ? `${smsPreview.sms.pages} of 2 SMS pages · ${smsPreview.sms.characters} ${
+                        smsPreview.sms.unicode ? 'Unicode' : 'GSM'
+                      } characters. Your business name, ad link and the opt-out are added automatically.`
+                    : 'Keep it short: the whole text message, including your link and the opt-out, may not exceed two pages.'
+                }
+                variant="bordered"
+                minRows={3}
+                value={form.smsMessage}
+                onValueChange={(value) => set('smsMessage', value)}
+                isInvalid={!!errors.smsMessage}
+                errorMessage={errors.smsMessage}
+              />
+              <Textarea
+                label="Advertisement description (public page)"
+                description="The full details buyers see after opening your advertisement link."
                 placeholder="What makes it worth contacting you about?"
-                description="A clear, specific offer works best."
+                labelPlacement="outside"
                 variant="bordered"
                 minRows={4}
                 value={form.message}
@@ -875,8 +907,8 @@ export default function CreateAd({ freeStandingId }: { freeStandingId?: string }
                   <span className="flex items-center gap-1.5">
                     <Signal className="h-3.5 w-3.5 text-primary" /> Telecommunication
                   </span>
-                  {selectedPackage && <span>{selectedPackage.durationDays}-day distribution</span>}
-                  {compensated && standing && <span>{standing.durationDays}-day distribution</span>}
+                  {selectedPackage && <span>Immediate delivery, 100 recipients per minute</span>}
+                  {compensated && standing && <span>Immediate delivery, 100 recipients per minute</span>}
                 </div>
               </div>
 

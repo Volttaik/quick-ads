@@ -78,7 +78,7 @@ export default function CompensationCard() {
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-success-900">{credit.packageName}</p>
                 <p className="text-xs text-success-700">
-                  {credit.targetReach} recipient target · {credit.durationDays} days · no payment required
+                  {credit.targetReach} recipient target · immediate delivery · no payment required
                 </p>
               </div>
               <Button as={Link} href={`/app/create?standing=${credit.id}`} color="success" size="sm" variant="flat" className="shrink-0 bg-white font-medium">

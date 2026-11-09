@@ -34,6 +34,8 @@ type ReportOrderRow = {
   submitted_at: string | null;
   available_at: string | null;
   submission_status: string | null;
+  batch_number: number | null;
+  last_batch_at: string | null;
 };
 
 type TotalsRow = {
@@ -41,6 +43,7 @@ type TotalsRow = {
   delivered: number;
   failed: number;
   pending: number;
+  unknown: number;
   pages: number;
   cost_kobo: number;
 };
@@ -164,6 +167,7 @@ export async function getCampaignReport(input: {
             o.duration_days, o.starts_at, o.ends_at,
             o.campaign_status, o.paid_at, o.status,
             a.created_at, s.submitted_at, s.available_at,
+            s.batch_number, s.last_batch_at,
             s.status AS submission_status
        FROM advertisements a
        LEFT JOIN advertisement_orders o ON o.advertisement_id = a.id
@@ -179,6 +183,7 @@ export async function getCampaignReport(input: {
        COALESCE(SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END), 0) AS delivered,
        COALESCE(SUM(CASE WHEN status IN ('failed','rejected') THEN 1 ELSE 0 END), 0) AS failed,
        COALESCE(SUM(CASE WHEN status IN ('queued','submitting') THEN 1 ELSE 0 END), 0) AS pending,
+       COALESCE(SUM(CASE WHEN status = 'unknown' THEN 1 ELSE 0 END), 0) AS unknown,
        COALESCE(SUM(pages), 0) AS pages,
        COALESCE(SUM(cost_kobo), 0) AS cost_kobo
      FROM sms_messages WHERE advertisement_id = ?`,
@@ -202,6 +207,7 @@ export async function getCampaignReport(input: {
   const delivered = number(totals?.delivered);
   const failed = number(totals?.failed);
   const pending = number(totals?.pending);
+  const unknown = number(totals?.unknown);
   const pages = number(totals?.pages);
   const costKobo = number(totals?.cost_kobo);
   const clicks = number(clickRow?.total);
@@ -366,6 +372,15 @@ export async function getCampaignReport(input: {
             allowance: Number(order.daily_delivery_allowance) || undefined,
           })
         : 0,
+    currentBatch: number(order.batch_number),
+    batchSize: 100,
+    lastBatchAt: order.last_batch_at || null,
+    nextBatchAt:
+      order.available_at && Date.parse(order.available_at) > Date.now()
+        ? order.available_at
+        : null,
+    estimatedRemainingSeconds:
+      target > 0 ? Math.ceil(Math.max(0, target - reached) / 100) * 60 : 0,
   };
 
   return {
@@ -377,13 +392,16 @@ export async function getCampaignReport(input: {
     delivered,
     failed,
     pending,
+    unknown,
     pages,
     costKobo,
     deliveryRate: totalSent > 0 ? Math.round((delivered / totalSent) * 1000) / 10 : 0,
     clicks,
     eligibleRemaining,
     nextBatchAt:
-      order.submission_status === 'pending' &&
+      order.submission_status !== 'published' &&
+      order.submission_status !== 'failed' &&
+      order.submission_status !== 'cancelled' &&
       order.available_at &&
       Date.parse(order.available_at) > Date.now()
         ? order.available_at

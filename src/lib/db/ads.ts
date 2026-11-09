@@ -6,6 +6,13 @@ import type { Ad, AdInput, AdMedia, AdMediaInput, AdStatus, CampaignStatus, Paym
 import { deleteObject, publicMediaUrl, verifyUpload } from '@/lib/storage/r2';
 import { MAX_IMAGE_BYTES, MAX_MEDIA_ITEMS, MAX_VIDEO_BYTES } from '@/lib/constants';
 import { estimateCampaign, parseSummary } from '@/lib/db/submissions';
+import {
+  composeAdvertisementSms,
+  prepareSmsText,
+  SMS_MAX_GSM_CHARACTERS,
+  SMS_MAX_PAGES,
+  SMS_MAX_UNICODE_CHARACTERS,
+} from '@/lib/sms/segments';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { abandonOrder, getOrderByAd, orderInsertStatement } from '@/lib/db/payments';
 import { campaignEnd, recordCampaignEvent } from '@/lib/db/campaigns';
@@ -20,6 +27,7 @@ export type AdRow = {
   owner_id: string;
   title: string;
   description: string;
+  sms_message?: string;
   business_name?: string;
   category?: string;
   status: string;
@@ -69,6 +77,9 @@ export type AdRow = {
   order_verified_at?: string | null;
   free_ad_standing_id?: string | null;
   view_count?: number | null;
+  batch_number?: number | null;
+  last_batch_at?: string | null;
+  next_batch_at?: string | null;
 };
 
 const AD_SELECT = `
@@ -83,6 +94,9 @@ const AD_SELECT = `
     s.completed_at AS completed_at,
     s.last_error AS submission_error,
     s.distribution_summary AS distribution_summary,
+    s.batch_number AS batch_number,
+    s.last_batch_at AS last_batch_at,
+    s.available_at AS next_batch_at,
     (SELECT COUNT(*) FROM sms_messages d
       WHERE d.advertisement_id = a.id AND d.status IN ('submitted', 'accepted', 'delivered')) AS sent_count,
     (SELECT COUNT(*) FROM sms_messages d
@@ -205,6 +219,14 @@ export function serializeAd(row: AdRow): Ad {
         sentToday: Number(row.sent_today) || 0,
         progress: targetReach > 0 ? Math.min(100, Math.round((uniqueReached / targetReach) * 100)) : 0,
         shortfall: targetReach > 0 ? Math.max(0, targetReach - uniqueReached) : 0,
+        currentBatch: Number(row.batch_number) || 0,
+        batchSize: 100,
+        lastBatchAt: row.last_batch_at || null,
+        nextBatchAt: row.next_batch_at || null,
+        estimatedRemainingSeconds:
+          targetReach > 0
+            ? Math.ceil(Math.max(0, targetReach - uniqueReached) / 100) * 60
+            : 0,
       }
     : null;
 
@@ -212,6 +234,7 @@ export function serializeAd(row: AdRow): Ad {
     id: row.id,
     title: row.title,
     message: row.description,
+    smsMessage: row.sms_message || '',
     businessName: row.business_name || '',
     slug: row.slug || '',
     username: row.owner_username || '',
@@ -385,6 +408,26 @@ async function verifyMedia(ownerId: string, input: AdInput) {
   return media;
 }
 
+/**
+ * Rejects SMS copy that would make the delivered message longer than two
+ * pages. The advertiser's text, the sender name, the advertisement link and
+ * the opt-out are measured together, because that is exactly what is sent.
+ */
+function assertSmsFitsWithinTwoPages(input: {
+  businessName: string;
+  smsMessage: string;
+  websiteUrl: string;
+  adUrl: string;
+}) {
+  const prepared = prepareSmsText(composeAdvertisementSms(input));
+  if (prepared.segments.pages > SMS_MAX_PAGES) {
+    throw new ApiError(
+      422,
+      `The SMS text is too long: the delivered message would use ${prepared.segments.pages} pages and the limit is ${SMS_MAX_PAGES}. Shorten the SMS text (about ${SMS_MAX_GSM_CHARACTERS} characters, or ${SMS_MAX_UNICODE_CHARACTERS} with emoji) — the full description stays on your public advertisement page.`,
+    );
+  }
+}
+
 function mediaInsertStatements(advertisementId: string, media: AdMediaInput[], now: string) {
   return media.map((item, index) => ({
     sql: `INSERT INTO advertisement_media
@@ -410,19 +453,33 @@ export async function createAdvertisement(ownerId: string, input: AdInput): Prom
   const now = isoNow();
   // The readable slug is generated from the title and shared by the public link.
   const slug = await uniqueAdSlug(ownerId, input.title);
+  const smsMessage = String(input.smsMessage || '').trim();
+  if (!draft) {
+    const owner = await one<{ username: string | null }>(
+      'SELECT username FROM users WHERE id = ?',
+      [ownerId],
+    );
+    assertSmsFitsWithinTwoPages({
+      businessName,
+      smsMessage,
+      websiteUrl: input.websiteUrl || '',
+      adUrl: publicAdvertisementUrl({ id, username: owner?.username, slug }),
+    });
+  }
 
   const statements: { sql: string; args: Array<string | number> }[] = [
     {
       sql: `INSERT INTO advertisements
-        (id, owner_id, slug, title, description, business_name, category, status, contact_phone, website_url,
+        (id, owner_id, slug, title, description, sms_message, business_name, category, status, contact_phone, website_url,
          instagram_url, facebook_url, other_social_url, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         ownerId,
         slug,
         input.title.trim(),
         input.message.trim(),
+        smsMessage,
         businessName,
         input.category || 'General Products & Services',
         draft ? 'draft' : 'pending',
@@ -456,11 +513,12 @@ async function snapshotAdvertisementPricing(advertisementId: string) {
   const ad = await one<{
     title: string;
     description: string;
+    sms_message: string;
     business_name: string;
     website_url: string;
     contact_phone: string;
   }>(
-    'SELECT title, description, business_name, website_url, contact_phone FROM advertisements WHERE id = ?',
+    'SELECT title, description, sms_message, business_name, website_url, contact_phone FROM advertisements WHERE id = ?',
     [advertisementId],
   );
   const order = await getOrderByAd(advertisementId);
@@ -470,6 +528,7 @@ async function snapshotAdvertisementPricing(advertisementId: string) {
     businessName: ad.business_name,
     adUrl: await advertisementPublicLink(advertisementId),
     websiteUrl: ad.website_url,
+    smsMessage: ad.sms_message,
     recipients: Number(order.target_reach) || 0,
     priceKobo: Number(order.amount_kobo) || 0,
     costPerPageKobo: settings.costPerPageKobo,
@@ -519,10 +578,19 @@ async function createCompensatedAdvertisement(ownerId: string, input: AdInput): 
     'SELECT username FROM users WHERE id = ?',
     [ownerId],
   );
+  const smsMessage = String(input.smsMessage || '').trim();
+  const adUrl = publicAdvertisementUrl({ id, username: owner?.username, slug });
+  assertSmsFitsWithinTwoPages({
+    businessName,
+    smsMessage,
+    websiteUrl: input.websiteUrl || '',
+    adUrl,
+  });
   const estimate = estimateCampaign({
     businessName,
-    adUrl: publicAdvertisementUrl({ id, username: owner?.username, slug }),
+    adUrl,
     websiteUrl: input.websiteUrl || '',
+    smsMessage,
     recipients: targetReach,
     priceKobo: 0,
     costPerPageKobo: settings.costPerPageKobo,
@@ -542,15 +610,16 @@ async function createCompensatedAdvertisement(ownerId: string, input: AdInput): 
     }
     await tx.execute({
       sql: `INSERT INTO advertisements
-        (id, owner_id, slug, title, description, business_name, category, status, contact_phone, website_url,
+        (id, owner_id, slug, title, description, sms_message, business_name, category, status, contact_phone, website_url,
          instagram_url, facebook_url, other_social_url, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         ownerId,
         slug,
         input.title.trim(),
         input.message.trim(),
+        smsMessage,
         businessName,
         input.category || 'General Products & Services',
         input.contactPhone,
@@ -641,6 +710,15 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
   }
   // Editing copy never changes the public link: the slug is generated once.
   const slug = existing.slug || (await uniqueAdSlug(ownerId, input.title, id));
+  const businessName = String(input.businessName || existing.business_name || '').trim().slice(0, 60);
+  // Editing keeps the stored SMS copy when a client does not send one.
+  const smsMessage = String(input.smsMessage ?? existing.sms_message ?? '').trim();
+  assertSmsFitsWithinTwoPages({
+    businessName,
+    smsMessage,
+    websiteUrl: input.websiteUrl || '',
+    adUrl: publicAdvertisementUrl({ id, username: existing.owner_username, slug }),
+  });
   const replacingMedia = input.media !== undefined;
   const media = replacingMedia ? await verifyMedia(ownerId, input) : [];
   const previousMedia = replacingMedia
@@ -654,14 +732,15 @@ export async function updateAdvertisement(ownerId: string, id: string, input: Ad
   const statements: { sql: string; args: Array<string | number> }[] = [
     {
       sql: `UPDATE advertisements SET
-        title = ?, description = ?, business_name = ?, category = ?, contact_phone = ?, website_url = ?,
+        title = ?, description = ?, sms_message = ?, business_name = ?, category = ?, contact_phone = ?, website_url = ?,
         instagram_url = ?, facebook_url = ?, other_social_url = ?,
         slug = COALESCE(NULLIF(slug, ''), ?), updated_at = ?
         WHERE id = ? AND owner_id = ?`,
       args: [
         input.title.trim(),
         input.message.trim(),
-        String(input.businessName || existing.business_name || '').trim().slice(0, 60),
+        smsMessage,
+        businessName,
         input.category || 'General Products & Services',
         input.contactPhone,
         (input.websiteUrl || '').trim(),

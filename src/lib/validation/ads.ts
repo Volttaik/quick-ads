@@ -55,7 +55,10 @@ const mediaItem = z.discriminatedUnion('type', [
 
 export const adInputSchema = z.object({
   title: z.string().trim().min(3, 'Give your advertisement a title').max(140),
+  /** Long copy shown only on the public advertisement page. */
   message: z.string().trim().min(10, 'Add at least 10 characters').max(3000),
+  /** Short copy sent as the SMS itself; the two-page cap is checked on save. */
+  smsMessage: z.string().trim().max(400, 'Keep the SMS text short').optional(),
   businessName: z.string().trim().max(60).optional().default(''),
   category: z.string().trim().min(1).max(60).optional().default('General Products & Services'),
   contactPhone,

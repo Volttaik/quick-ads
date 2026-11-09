@@ -20,12 +20,12 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 }
 
 /**
- * Clean public advertisement page: /@advertiser/ad/advertisement-slug
+ * Clean public advertisement page: /ad/advertiser/advertisement-slug
  *
  * No authentication is required. The advertiser handle and the per-advertiser
- * slug identify the advertisement without exposing a database id. The shareable
- * "@" address is rewritten to this internal route (see next.config.ts), which
- * receives the handle without its leading "@".
+ * slug identify the advertisement without exposing a database id. Links sent
+ * in SMS use this path because it contains no "@" for a network to mangle;
+ * the older /@handle/ad/slug address is rewritten here by next.config.ts.
  */
 export default async function PublicAdvertisementPage({ params, searchParams }: PageProps) {
   const { handle, slug } = await params;

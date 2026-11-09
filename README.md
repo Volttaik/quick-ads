@@ -6,19 +6,31 @@ Only a server-verified payment makes the campaign eligible for distribution to
 eligible recipients by text message through telecom services in Nigeria.
 
 Every advertisement also has a **public landing page** at
-`<APP_URL>/a/<advertisement-id>`. The SMS is a short personal introduction from
+`<APP_URL>/ad/<handle>/<slug>`. The SMS is a short personal introduction from
 the advertiser with a link to that page; the page carries the image, full
 description and contact actions. Recipients never need an account.
 
 Packages (one payment per campaign, never a subscription):
 
-| Package | Price | Reach target | Window |
-| --- | --- | --- | --- |
-| Small Campaign | ₦2,000 | 100+ | 7 days |
-| Medium Campaign | ₦5,000 | 500+ | 14 days |
-| Mega Campaign | ₦10,000 | 1,000+ | 30 days |
+| Package | Price | Reach target |
+| --- | --- | --- |
+| Starter | ₦2,000 | 100 |
+| Basic | ₦4,000 | 200 |
+| Standard | ₦6,000 | 300 |
+| Growth | ₦8,000 | 400 |
+| Plus | ₦10,000 | 500 |
+| Advanced | ₦12,000 | 600 |
+| Professional | ₦14,000 | 700 |
+| Business | ₦16,000 | 800 |
+| Premium | ₦18,000 | 900 |
+| Enterprise | ₦20,000 | 1,000 |
 
-Prices are unchanged. The internal SMS page cost is never shown to advertisers.
+Every package is ₦2,000 per 100 messages, derived in `src/lib/packages.ts`. The
+price is written onto the order when checkout starts, and payment verification
+compares Paystack's amount with that stored amount, so the browser can never set
+the price. Orders that already completed keep the amount they were charged; an
+unpaid order is repriced from the live catalogue before it can be paid. The
+internal SMS page cost is never shown to advertisers.
 
 ## Architecture
 
@@ -73,26 +85,46 @@ draft ──choose package──> awaiting_payment ──verified payment──>
 
 ## Batching and reliability
 
-- The worker (`/api/cron/sms`) processes campaigns in small batches: **25
-  recipients per batch** by default (`sms_settings.batch_size`), up to **4
-  batches per invocation** (`SMS_MAX_BATCHES_PER_RUN`), with a short pause
-  (`SMS_BATCH_DELAY_MS`, default 300 ms) between batches.
+- Delivery is immediate. A verified payment creates the queue row and submits
+  the **first batch of up to 100 recipients inside the same request**; the
+  campaign is never scheduled for a later date.
+- Each campaign then receives **one batch of at most 100 recipients every 60
+  seconds** (`src/lib/sms/batch-worker.ts`, `SMS_BATCH_SIZE` and
+  `SMS_BATCH_INTERVAL_MS`). The batch counter, the last batch time and the next
+  batch window (`advertisement_submissions.available_at`) are persisted, so
+  progress survives a terminated function or a deployment restart.
+- The worker triggers itself: `/api/worker/sms` processes one bounded batch per
+  due campaign and schedules its successor with Next's `after()` for the rest
+  of the 60-second window. **No new cron job is required.** If the platform
+  drops a scheduled successor, the existing daily recovery call to
+  `/api/cron/sms` resumes the campaign from Turso without resending anything.
+- Campaigns are independent and fair: due campaigns are claimed oldest-window
+  first, each claim is an atomic conditional UPDATE, and a campaign cannot take
+  another campaign's batch slot. A duplicate worker invocation finds the lease
+  taken and exits without sending.
+- A recipient row is atomically moved `queued → submitting` before the provider
+  call, so two workers cannot process the same recipient. `sms_messages` also
+  enforces one row per `(submission_id, phone)`.
 - One row per `(submission_id, phone)` in `sms_messages` is the duplicate guard.
   A row is atomically moved `queued → submitting` before the provider call, so
   two workers cannot process the same recipient.
-- Temporary failures retry with exponential backoff up to `max_attempts`.
-  Permanently invalid numbers fail and are not retried indefinitely.
-- A message left `submitting` by a crashed process is marked failed rather than
-  retried, because the provider may already have accepted it.
+- Temporary failures (HTTP 429, 5xx) retry with exponential backoff up to
+  `max_attempts`. Permanently invalid numbers fail and are not retried.
+- **Acceptance is never guessed.** A request that ends without a provider
+  response (timeout, connection reset) is parked as `unknown`, not retried — the
+  provider may already have accepted it. The same applies to a row left
+  `submitting` by a crashed process. Provider message ids are stored on every
+  accepted send, and delivery reports update `submitted/accepted → delivered`
+  only on provider evidence, never on acceptance alone.
 - The worker checks the provider wallet before claiming messages. A low balance
   leaves everything queued and reports `provider_balance_low`; the campaign
   resumes after a top-up.
 - Progress survives function termination and deployment restarts because all
   queue state is in Turso.
-- `vercel.json` registers a single daily cron, which is what the Vercel Hobby
-  plan allows. **No additional cron jobs are required.** For faster delivery,
-  call the same protected route from an external scheduler with
-  `Authorization: Bearer $CRON_SECRET`; nothing else changes.
+- `vercel.json` keeps its single daily recovery call to `/api/cron/sms`; no
+  additional cron job is introduced. Normal delivery is driven by the payment
+  trigger and the self-chaining `/api/worker/sms` route, both protected by
+  `CRON_SECRET`.
 
 ## Public advertisement pages
 

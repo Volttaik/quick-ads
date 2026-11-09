@@ -110,7 +110,7 @@ function Pricing() {
         <p className="text-sm font-medium text-primary">Pricing</p>
         <h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Simple, tiered pricing</h2>
         <p className="mx-auto mt-3 max-w-2xl text-default-500">
-          100 messages cost ₦1,000, and every additional 100 messages cost another ₦1,000. Choose a package, pay once with
+          100 messages cost ₦2,000, and every additional 100 messages cost another ₦2,000. Choose a package, pay once with
           Paystack and Quick Ads distributes your advertisement. No subscription and no automatic renewal.
         </p>
       </motion.div>
@@ -125,10 +125,10 @@ function Pricing() {
                 <div className="flex items-center justify-between gap-2"><p className="font-semibold">{p.name}</p>{p.code === 'plus' && <Chip size="sm" color="primary" variant="flat">Popular</Chip>}</div>
                 <p className="mt-3 text-3xl font-semibold tracking-tight">{formatNaira(p.price)}</p>
                 <p className="text-sm font-medium text-primary">{formatMessages(p.messages)} messages</p>
-                <p className="text-xs text-default-500">Distributed over {p.durationDays} days</p>
+                <p className="text-xs text-default-500">Starts immediately after payment</p>
                 <p className="mt-2 text-xs leading-relaxed text-default-500">{p.summary}</p>
                 <ul className="mt-5 flex-1 space-y-2 text-xs">
-                  {['One advertisement campaign', `${p.durationDays}-day scheduled distribution`, 'Daily delivery reporting in your dashboard'].map((feature) => (
+                  {['One advertisement campaign', '100 recipients per batch, every minute', 'Live delivery reporting in your dashboard'].map((feature) => (
                     <li key={feature} className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary" />{feature}</li>
                   ))}
                 </ul>

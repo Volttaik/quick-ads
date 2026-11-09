@@ -20,6 +20,8 @@ export type SmsMessageStatus =
   | 'submitted'
   | 'accepted'
   | 'delivered'
+  /** The provider outcome could not be proven; never retried in case it was accepted. */
+  | 'unknown'
   | 'failed'
   | 'rejected'
   | 'skipped'
@@ -32,6 +34,8 @@ export type SubmissionSummary = {
   delivered?: number;
   failed?: number;
   pending?: number;
+  /** Provider acceptance unproven (timeout); parked for reconciliation. */
+  unknown?: number;
   skipped?: number;
   /** Package distribution target for this campaign, when one applies. */
   target?: number;
@@ -67,8 +71,18 @@ export type AdCampaign = {
   sentToday: number;
   progress: number;
   shortfall: number;
-  /** Current daily slice calculated from the remaining target and days left. */
+  /** Recipients still queued for a later batch (not a future delivery date). */
   dailyQuota?: number;
+  /** Latest 100-recipient batch claimed for this campaign. */
+  currentBatch?: number;
+  /** Maximum recipients in one batch. */
+  batchSize?: number;
+  /** When the latest batch was claimed. */
+  lastBatchAt?: string | null;
+  /** When the next batch becomes due; ~60 seconds after the last one. */
+  nextBatchAt?: string | null;
+  /** Rough seconds to finish the remaining target at one batch per minute. */
+  estimatedRemainingSeconds?: number;
 };
 
 export type CampaignRecipient = {
@@ -107,6 +121,8 @@ export type CampaignReport = {
   delivered: number;
   failed: number;
   pending: number;
+  /** Provider acceptance could not be proven; not retried. */
+  unknown: number;
   /** Total SMS pages consumed by the campaign. */
   pages: number;
   /** Actual provider cost in kobo. */
@@ -171,7 +187,10 @@ export type Profile = {
 export type Ad = {
   id: string;
   title: string;
+  /** Long copy shown on the public advertisement page. */
   message: string;
+  /** Short copy sent to recipients by SMS; empty uses the built-in intro. */
+  smsMessage: string;
   /** Advertiser name shown in the SMS introduction and public page. */
   businessName: string;
   /** Readable identifier used in the public link. */
@@ -247,7 +266,10 @@ export type Ad = {
 
 export type AdInput = {
   title: string;
+  /** Long copy for the public advertisement page. */
   message: string;
+  /** Short SMS copy; must still fit in two pages once composed. */
+  smsMessage?: string;
   /** Business or sender name used in the message and public page. */
   businessName?: string;
   category?: string;

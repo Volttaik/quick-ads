@@ -26,7 +26,7 @@ export function PackageSelector({
   onChange,
   disabled = false,
   label = 'Choose your package',
-  hint = '₦1,000 per 100 messages',
+  hint = '₦2,000 per 100 messages',
 }: PackageSelectorProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });

@@ -48,8 +48,11 @@ export async function getSmsSettings(): Promise<SmsSettings> {
     return {
       senderId: resolveSenderId(''),
       costPerPageKobo: 649,
-      dailySendLimit: 1000,
-      hourlySendLimit: 300,
+      // 100 recipients per batch, one batch per minute, is 6,000 an hour.
+      // These ceilings are the platform guard against provider overrun, not a
+      // delivery schedule, so they must not throttle the normal cadence.
+      dailySendLimit: 100_000,
+      hourlySendLimit: 6_000,
       batchSize: 25,
       maxAttempts: 3,
       minSpacingHours: 48,

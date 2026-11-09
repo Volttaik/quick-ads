@@ -123,7 +123,7 @@ export async function getPublicAdvertisement(id: string): Promise<PublicAdvertis
 }
 
 /**
- * Reads an advertisement by its readable public path: /@username/ad/slug.
+ * Reads an advertisement by its readable public path: /ad/username/slug.
  * The slug is validated before querying so a malformed link is a cheap 404.
  */
 export async function getPublicAdvertisementByPath(username: string, slug: string) {

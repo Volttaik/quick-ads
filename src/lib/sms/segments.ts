@@ -35,6 +35,15 @@ const GSM_EQUIVALENTS: Record<string, string> = {
 
 export type SmsEncoding = 'gsm7' | 'unicode';
 
+/** BulkSMS bills per page; a campaign message may never exceed two pages. */
+export const SMS_MAX_PAGES = 2;
+
+/** Two-page capacity: 160 + 153 GSM-7 septets. */
+export const SMS_MAX_GSM_CHARACTERS = 306;
+
+/** Two-page capacity: 70 + 67 Unicode characters (emoji, non-GSM scripts). */
+export const SMS_MAX_UNICODE_CHARACTERS = 134;
+
 export type SmsSegments = {
   encoding: SmsEncoding;
   /** Septets/characters used, including extension-character cost. */
@@ -127,6 +136,8 @@ export function composeAdvertisementSms(input: {
   adUrl: string;
   /** Advertiser website, included only when one was provided. */
   websiteUrl?: string;
+  /** The advertiser's own SMS copy. Empty keeps the built-in introduction. */
+  smsMessage?: string;
   /** Kept for callers that still pass the old fields; not used in the text. */
   title?: string;
   message?: string;
@@ -136,9 +147,14 @@ export function composeAdvertisementSms(input: {
   const name = truncate(input.businessName || 'Quick Ads', 32) || 'Quick Ads';
   const url = String(input.adUrl || '').trim();
   const website = smsWebsite(input.websiteUrl);
-  const introduction = `Hi! We're ${name}. We'd love you to check out our latest offer.`;
+  const custom = String(input.smsMessage || '').trim();
+  // The advertiser's copy is the body; the sender name, the advertisement
+  // link and the opt-out are always appended so every message identifies
+  // itself, links to the full advertisement and can be stopped.
+  const introduction = custom
+    ? `${name}: ${custom}`
+    : `Hi! We're ${name}. We'd love you to check out our latest offer.`;
   const site = website ? ` Visit our website: ${website}.` : '';
-  // Promotional SMS must always carry an opt-out instruction.
   return `${introduction}${site} See our ad: ${url} Reply STOP to opt out`;
 }
 

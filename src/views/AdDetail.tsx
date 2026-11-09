@@ -200,7 +200,7 @@ export default function AdDetail() {
             <p className="mt-1 font-semibold">{ad.package?.name || 'Not selected'}</p>
             <p className="text-xs text-default-500">
               {ad.package
-                ? `${formatMessages(ad.package.targetReach)} messages · ${ad.package.durationDays}-day distribution`
+                ? `${formatMessages(ad.package.targetReach)} messages · immediate delivery`
                 : 'No package selected'}
             </p>
           </div>
@@ -275,7 +275,7 @@ export default function AdDetail() {
           <ModalBody>
             <p className="text-sm text-default-500">One payment per campaign. No subscription or recurring billing.</p>
             <div className="mt-2">
-              <PackageSelector value={packageChoice} onChange={setPackageChoice} hint="100 messages · ₦1,000" />
+              <PackageSelector value={packageChoice} onChange={setPackageChoice} hint="100 messages · ₦2,000" />
             </div>
           </ModalBody>
           <ModalFooter>

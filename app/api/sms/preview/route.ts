@@ -8,8 +8,9 @@ import { countEligibleContacts } from '@/lib/db/contacts';
 import { campaignAudience } from '@/lib/db/campaign-audience';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { PACKAGE_CODES, getPackage } from '@/lib/packages';
-import { appBaseUrl } from '@/lib/public-url';
+import { publicAdvertisementPath } from '@/lib/public-url';
 import { previewSlug } from '@/lib/slugs';
+import { SMS_MAX_GSM_CHARACTERS, SMS_MAX_PAGES, SMS_MAX_UNICODE_CHARACTERS } from '@/lib/sms/segments';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,6 +19,7 @@ const schema = z.object({
   businessName: z.string().max(60).optional(),
   title: z.string().max(200).default(''),
   message: z.string().max(2000).default(''),
+  smsMessage: z.string().max(400).default(''),
   websiteUrl: z.string().max(300).optional(),
   packageCode: z.enum(PACKAGE_CODES).optional(),
   advertisementId: z.string().uuid().optional(),
@@ -49,12 +51,17 @@ export async function POST(request: NextRequest) {
     // handle plus a slug from the title, so the preview is the real URL shape.
     const adUrl = input.advertisementId
       ? await advertisementPublicLink(input.advertisementId)
-      : `${appBaseUrl()}/@${user.username || 'your-business'}/ad/${previewSlug(input.title)}`;
+      : publicAdvertisementPath({
+          id: '',
+          username: user.username || 'your-business',
+          slug: previewSlug(input.title),
+        });
 
     const estimate = estimateCampaign({
       businessName: input.businessName || user.business || user.name,
       adUrl,
       websiteUrl: input.websiteUrl,
+      smsMessage: input.smsMessage,
       recipients: selected ? selected.targetReach : recipients,
       priceKobo: selected ? Math.round(selected.price * 100) : 0,
       costPerPageKobo: settings.costPerPageKobo,
@@ -69,6 +76,9 @@ export async function POST(request: NextRequest) {
         unicode: estimate.unicode,
         remainingOnPage: estimate.remainingOnPage,
         publicUrl: adUrl,
+        maxPages: SMS_MAX_PAGES,
+        maxCharacters:
+          estimate.encoding === 'unicode' ? SMS_MAX_UNICODE_CHARACTERS : SMS_MAX_GSM_CHARACTERS,
       },
       pricing: {
         recipients: estimate.recipients,

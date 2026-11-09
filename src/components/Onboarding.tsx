@@ -212,7 +212,7 @@ function Art({ kind }: { kind: ArtKind }) {
                 <p className="text-[11px] leading-relaxed text-default-500">
                   Hi! We&apos;d love you to check out our latest offer. See our ad:
                 </p>
-                <p className="truncate text-[11px] font-medium text-primary">quick-ads.quizmi.space/@mama-ada…</p>
+                <p className="truncate text-[11px] font-medium text-primary">quick-ads.quizmi.space/ad/mama-ada…</p>
               </div>
             </div>
           </div>

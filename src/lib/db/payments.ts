@@ -21,6 +21,8 @@ import {
 } from '@/lib/payments/paystack';
 import { campaignEnd, recordCampaignEvent } from '@/lib/db/campaigns';
 import { estimateCampaign } from '@/lib/db/submissions';
+import { runBatchWorker } from '@/lib/sms/batch-worker';
+import { scheduleNextWorkerRun } from '@/lib/sms/worker-chain';
 import { getSmsSettings } from '@/lib/db/sms-settings';
 import { advertisementPublicLink } from '@/lib/db/public-link';
 
@@ -168,11 +170,12 @@ async function snapshotSmsPricing(advertisementId: string, orderId: string) {
   const ad = await one<{
     title: string;
     description: string;
+    sms_message: string;
     business_name: string;
     website_url: string;
     contact_phone: string;
   }>(
-    'SELECT title, description, business_name, website_url, contact_phone FROM advertisements WHERE id = ?',
+    'SELECT title, description, sms_message, business_name, website_url, contact_phone FROM advertisements WHERE id = ?',
     [advertisementId],
   );
   if (!ad) return;
@@ -185,6 +188,7 @@ async function snapshotSmsPricing(advertisementId: string, orderId: string) {
     businessName: ad.business_name,
     adUrl: await advertisementPublicLink(advertisementId),
     websiteUrl: ad.website_url,
+    smsMessage: ad.sms_message,
     recipients: Number(order?.target_reach) || 0,
     priceKobo: Number(order?.amount_kobo) || 0,
     costPerPageKobo: settings.costPerPageKobo,
@@ -249,9 +253,15 @@ export async function startPayment(input: {
       now,
     });
     await run(insert.sql, insert.args);
-  } else if (selected.code !== existing.package_code) {
+  } else if (
+    // A successful order already threw above, so only unpaid orders reach here.
+    selected.code !== existing.package_code ||
+    Number(existing.amount_kobo) !== amountKobo(selected.price)
+  ) {
     // The package may only change while the order is unpaid; the snapshot is
-    // replaced together with the amount and target.
+    // replaced together with the amount and target. An unpaid order created
+    // before a price change is repriced from the live catalogue so it can
+    // never be bought at the old price. Paid orders are never touched.
     await run(
       `UPDATE advertisement_orders
           SET package_code = ?, package_name = ?, amount_kobo = ?, target_reach = ?,
@@ -522,6 +532,12 @@ export async function verifyPayment(reference: string, ownerId?: string) {
   );
   const window = await ensureCampaignWindow(order, now);
   await ensureQueued(order.advertisement_id, order.owner_id, now);
+
+  // Delivery starts now: the first 100-recipient batch is submitted inside
+  // this request, and the worker arranges its own successor 60 seconds later.
+  // A failure here never affects the payment — the queue is already durable.
+  await runBatchWorker({ timeBudgetMs: 20_000 }).catch(() => undefined);
+  scheduleNextWorkerRun();
 
   const duplicate = Boolean(order.paid_at) && order.reference !== reference;
   if (claimed.rowsAffected > 0) {

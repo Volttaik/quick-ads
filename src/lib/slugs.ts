@@ -2,7 +2,7 @@
  * Readable URL identifiers.
  *
  * Advertisement links expose an advertiser handle and a slug instead of a
- * database id: /@mama-ada/ad/pepper-sauce-combo. These helpers only produce
+ * database id: /ad/mama-ada/pepper-sauce-combo. These helpers only produce
  * lowercase ASCII words joined by single dashes, so a slug is safe in a path,
  * an SMS and a copied link without escaping.
  */

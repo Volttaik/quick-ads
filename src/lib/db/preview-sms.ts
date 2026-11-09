@@ -43,6 +43,12 @@ export type AdvertiserPreviewRow = {
 const MAX_ATTEMPTS = 3;
 /** Wait before retrying a preview the provider rejected temporarily. */
 const RETRY_MINUTES = 20;
+/**
+ * Once the normal attempts are used up, the owner's copy is retried on this
+ * slower cadence rather than abandoned. The campaign is held until the owner
+ * has actually received the advertisement.
+ */
+const HOLD_MINUTES = 15;
 /** A crash can leave a row mid-send; it is never resent automatically. */
 const STALE_MINUTES = 10;
 
@@ -128,7 +134,21 @@ export async function advanceAdvertiserPreview(input: {
   callbackUrl: string;
 }): Promise<boolean> {
   const { preview } = input;
-  if (['sent', 'skipped', 'failed'].includes(preview.status)) return true;
+  // The owner's copy must be accepted by the provider before a single
+  // recipient is enqueued. Only an invalid/unreachable account number
+  // (`skipped`) lets the audience through without it.
+  if (preview.status === 'sent' || preview.status === 'skipped') return true;
+  if (preview.status === 'failed') {
+    // The outcome of an earlier attempt is unknown. Hold the campaign and try
+    // the owner again later; sending to the audience first is not allowed.
+    await run(
+      `UPDATE advertiser_preview_messages
+          SET status = 'pending', next_attempt_at = ?, updated_at = ?
+        WHERE id = ? AND status = 'failed'`,
+      [new Date(Date.now() + 60 * 60_000).toISOString(), isoNow(), preview.id],
+    );
+    return false;
+  }
   // Another run claimed it and will finish (or the lease recovers later).
   if (preview.status === 'sending') return false;
   if (preview.next_attempt_at && Date.parse(preview.next_attempt_at) > Date.now()) return false;
@@ -195,21 +215,29 @@ export async function advanceAdvertiserPreview(input: {
       return false;
     }
 
+    // The owner's copy is a hard precondition, so a failed attempt is never
+    // turned into "carry on without it". Normal retries use the short backoff;
+    // after that the campaign waits on a slower hold until the copy lands.
     const attempts = Number(preview.attempts) + 1;
-    const retry = Boolean(providerError?.retryable) && attempts < MAX_ATTEMPTS;
+    const exhausted = attempts >= MAX_ATTEMPTS;
+    const waitMinutes = exhausted ? HOLD_MINUTES : RETRY_MINUTES;
     await run(
       `UPDATE advertiser_preview_messages
-          SET status = ?, error = ?, next_attempt_at = ?, updated_at = ?
+          SET status = 'pending', attempts = ?, error = ?, next_attempt_at = ?, updated_at = ?
         WHERE id = ?`,
-      [retry ? 'pending' : 'failed', message, retry ? new Date(Date.now() + RETRY_MINUTES * 60_000).toISOString() : null, now, preview.id],
+      [
+        exhausted ? MAX_ATTEMPTS - 1 : attempts,
+        message,
+        new Date(Date.now() + waitMinutes * 60_000).toISOString(),
+        now,
+        preview.id,
+      ],
     );
 
-    if (!retry) {
-      // Never pretend it worked: the advertiser is told, and the paid campaign
-      // is not blocked forever by a preview that will not go through.
+    if (exhausted && !preview.error.includes('Your campaign is waiting')) {
       await createNotification(preview.user_id, {
-        title: 'Your first message could not be sent',
-        body: 'The complimentary copy of your advertisement did not reach your phone. Your campaign is still running — check the number in your profile and contact support if it keeps failing.',
+        title: 'Your campaign is waiting for your first message',
+        body: 'The complimentary copy of your advertisement has not reached your phone yet, so no recipients have been messaged. Quick Ads keeps retrying; check the number in your profile or contact support.',
         kind: 'system',
       }).catch(() => undefined);
     }

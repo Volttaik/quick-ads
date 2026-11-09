@@ -30,6 +30,7 @@ const recipientStatus: Record<
   submitted: { label: 'Submitted', color: 'default', icon: <Send className="h-3.5 w-3.5" /> },
   accepted: { label: 'Accepted', color: 'primary', icon: <Check className="h-3.5 w-3.5" /> },
   delivered: { label: 'Delivered', color: 'success', icon: <CheckCheck className="h-3.5 w-3.5" /> },
+  unknown: { label: 'Unconfirmed', color: 'default', icon: <AlertTriangle className="h-3.5 w-3.5" /> },
   failed: { label: 'Failed', color: 'danger', icon: <X className="h-3.5 w-3.5" /> },
   rejected: { label: 'Rejected', color: 'danger', icon: <X className="h-3.5 w-3.5" /> },
   skipped: { label: 'Skipped', color: 'default', icon: <Clock className="h-3.5 w-3.5" /> },
@@ -145,7 +146,7 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
                 <Metric label="Messages sent" value={compact(report.totalSent)} hint="Accepted by the network" />
                 <Metric label="Delivered" value={compact(report.delivered)} hint="Provider confirmation" />
                 <Metric label="Failed" value={compact(report.failed)} hint="Rejected or undelivered" />
-                <Metric label="Pending" value={compact(report.pending)} hint="Awaiting status" />
+                <Metric label="Pending" value={compact(report.pending)} hint={report.unknown ? `${compact(report.unknown)} unconfirmed` : 'Awaiting status'} />
                 <Metric label="Message pages" value={compact(report.pages)} hint="Pages used" />
                 <Metric label="Delivery rate" value={`${report.deliveryRate}%`} hint="Delivered / sent" />
               </div>
@@ -154,6 +155,37 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
                 <Metric label="Recipients reached" value={compact(report.campaign.uniqueReached)} hint={`Target ${compact(report.campaign.targetReach)}`} />
                 <Metric label="Sent today" value={compact(report.sentToday)} hint={`${compact(report.sentYesterday)} yesterday`} />
                 <Metric label="Link clicks" value={compact(report.clicks)} hint="Public page contacts" />
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-4">
+                <Metric
+                  label="Current batch"
+                  value={report.campaign.currentBatch ? `#${compact(report.campaign.currentBatch)}` : 'Not started'}
+                  hint={`Up to ${compact(report.campaign.batchSize || 100)} recipients`}
+                />
+                <Metric
+                  label="Recipients submitted"
+                  value={compact(report.totalSent)}
+                  hint={`of ${compact(report.campaign.targetReach)} purchased`}
+                />
+                <Metric
+                  label="Last batch"
+                  value={report.campaign.lastBatchAt ? new Date(report.campaign.lastBatchAt).toLocaleTimeString() : '—'}
+                  hint="Submission time"
+                />
+                <Metric
+                  label="Next batch"
+                  value={
+                    report.campaign.nextBatchAt
+                      ? `${Math.max(0, Math.ceil((Date.parse(report.campaign.nextBatchAt) - Date.now()) / 1000))}s`
+                      : report.campaign.remaining > 0 ? 'Due now' : 'Complete'
+                  }
+                  hint={
+                    report.campaign.remaining > 0
+                      ? `~${Math.max(1, Math.ceil(report.campaign.estimatedRemainingSeconds ? report.campaign.estimatedRemainingSeconds / 60 : 1))} min left`
+                      : 'All recipients processed'
+                  }
+                />
               </div>
 
               <div>
