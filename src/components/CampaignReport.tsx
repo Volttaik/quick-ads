@@ -108,6 +108,8 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
 
   const today = report?.daily?.at(-1);
   const progress = report?.campaign.progress ?? ad.campaign?.progress ?? 0;
+  const remaining = Math.max(0, report?.campaign.remaining ?? 0);
+  const clampedProgress = Math.min(100, Math.max(0, progress));
 
   return (
     <div className="rounded-large border border-default-200">
@@ -193,8 +195,18 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
                   <span className="flex items-center gap-1.5"><Target className="h-3.5 w-3.5" />Campaign progress</span>
                   <span>{progress}%</span>
                 </div>
-                <div className="h-2 overflow-hidden rounded-full bg-default-100">
-                  <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, progress)}%` }} />
+                <div
+                  className="h-2 overflow-hidden rounded-full bg-default-100"
+                  role="progressbar"
+                  aria-label="Campaign progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={clampedProgress}
+                >
+                  <div
+                    className="h-full rounded-full bg-primary transition-[width] duration-700 ease-out"
+                    style={{ width: `${clampedProgress}%` }}
+                  />
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-default-500">
                   <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{report.campaign.startsAt ? new Date(report.campaign.startsAt).toLocaleDateString() : 'Not started'} to {report.campaign.endsAt ? new Date(report.campaign.endsAt).toLocaleDateString() : 'no end date'}</span>
@@ -202,6 +214,18 @@ export function CampaignReport({ ad, embedded = false }: { ad: Ad; embedded?: bo
                   <span className="flex items-center gap-1"><MousePointerClick className="h-3.5 w-3.5" />{compact(report.clicks)} clicks</span>
                   <span className="flex items-center gap-1"><Users className="h-3.5 w-3.5" />{compact(report.eligibleRemaining)} eligible now</span>
                 </div>
+                {remaining > 0 && (
+                  <p className="mt-2 rounded-medium bg-default-50 px-3 py-2 text-xs text-default-500">
+                    {compact(remaining)} recipient{remaining === 1 ? '' : 's'} still to reach. Delivery continues automatically in batches, and a
+                    recipient whose two-day window is still open is retried rather than skipped. No action is needed.
+                  </p>
+                )}
+                {report.failed > 0 && (
+                  <p className="mt-2 text-xs text-default-400">
+                    {compact(report.failed)} message{report.failed === 1 ? '' : 's'} could not be delivered by the network. Each one is replaced from the
+                    audience when the package still has room, so the paid quantity is filled from another number.
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-2">
