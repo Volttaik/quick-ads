@@ -196,6 +196,23 @@ async function networkCandidates(campaign: CampaignRef, limit: number, settings:
           SELECT 1 FROM campaign_recipients cr
            WHERE cr.submission_id = ? AND cr.phone = c.phone
         )
+        -- A number already promised to another campaign that is still running
+        -- belongs to that campaign. Reserving it here is what stops two live
+        -- campaigns from planning the same recipients and then starving one of
+        -- them when the first campaign's 48-hour window blocks the second.
+        AND NOT EXISTS (
+          SELECT 1 FROM campaign_recipients reserved
+            JOIN advertisement_submissions reserved_campaign
+              ON reserved_campaign.id = reserved.submission_id
+           WHERE reserved.phone = c.phone
+             AND reserved.submission_id <> ?
+             AND reserved_campaign.status IN ('pending', 'processing')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM sms_messages inflight
+           WHERE inflight.phone = c.phone
+             AND inflight.status IN ('queued', 'submitting')
+        )
         AND NOT EXISTS (
           SELECT 1 FROM sms_messages recent
            WHERE recent.phone = c.phone
@@ -220,6 +237,7 @@ async function networkCandidates(campaign: CampaignRef, limit: number, settings:
                COALESCE(c.last_advertisement_at, '') ASC
       LIMIT ?`,
     [
+      campaign.submission_id,
       campaign.submission_id,
       spacingCutoff,
       settings.dailyAdLimit,

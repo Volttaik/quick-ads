@@ -21,6 +21,12 @@ import type { SubmissionStatus, SubmissionSummary } from '@/lib/types';
 const STALE_SUBMITTING_MINUTES = 10;
 const RETRY_BASE_MINUTES = 5;
 const MAX_RETRY_MINUTES = 120;
+/**
+ * How long a campaign waits when recipients it still owes a message are
+ * blocked by their frequency window. The queue is not finished in that case,
+ * so the campaign stays open and is retried instead of being finalized.
+ */
+const RECIPIENT_HOLD_MS = 15 * 60_000;
 
 export type SubmissionRow = {
   id: string;
@@ -869,15 +875,32 @@ export async function runSmsDispatch(
 
     const totalCost = await campaignCost(campaign.advertisement_id);
     const reached = Number(summary.uniqueReached) || 0;
-    const targetMet = Number(campaign.target_reach) > 0 && reached >= Number(campaign.target_reach);
+    const target = Number(campaign.target_reach) || 0;
+    const targetMet = target > 0 && reached >= target;
     const expired = Boolean(campaign.ends_at && Date.parse(campaign.ends_at) <= Date.now());
+    // One more message than the paid amount can buy means the budget, not the
+    // audience, is what stopped the campaign. The old check only fired after
+    // the money was already spent to the last kobo, so a campaign could be
+    // reported as "no eligible recipients" when it had simply run out of funds.
     const budgetExhausted =
-      !campaign.free_ad_standing_id && totalCost >= Number(campaign.amount_kobo);
+      !campaign.free_ad_standing_id && totalCost + estimatedCost > Number(campaign.amount_kobo);
     const remaining = await one<{ total: number }>(
       `SELECT COUNT(*) AS total FROM sms_messages WHERE submission_id = ? AND status = 'queued'`,
       [campaign.submission_id],
     );
     const queuedRemaining = Number(remaining?.total) || 0;
+    // Recipients the plan still owes a message. They are usually waiting for
+    // their frequency window (48-hour spacing, daily or weekly cap) rather than
+    // being permanently unreachable, so they must not end the campaign.
+    const planned = await one<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM campaign_recipients cr
+        WHERE cr.submission_id = ?
+          AND NOT EXISTS (SELECT 1 FROM sms_messages m
+                           WHERE m.submission_id = cr.submission_id AND m.phone = cr.phone)`,
+      [campaign.submission_id],
+    );
+    const plannedRemaining = Number(planned?.total) || 0;
+    const targetRemaining = Math.max(0, target - reached);
 
     if (targetMet) {
       await finalizeCampaign({ campaign, outcome: 'published', reason: 'Package reach target met.', summary });
@@ -905,14 +928,22 @@ export async function runSmsDispatch(
         reason: 'Package reach target met.',
         summary,
       });
+    } else if (plannedRemaining > 0 || targetRemaining > 0) {
+      // The package is not delivered yet. Recipients already planned may be
+      // waiting for their frequency window, and fresh numbers can still be
+      // planned from the network, so the campaign stays open and is retried
+      // instead of being declared finished with recipients still owed a
+      // message. It still ends at the purchased expiry.
+      await run(
+        `UPDATE advertisement_submissions SET status = 'processing', available_at = ?, updated_at = ?
+          WHERE id = ? AND status IN ('pending','processing')`,
+        [new Date(Date.now() + RECIPIENT_HOLD_MS).toISOString(), isoNow(), campaign.submission_id],
+      );
     } else {
       await finalizeCampaign({
         campaign,
-        outcome: reached > 0 ? 'published' : 'failed',
-        reason:
-          reached > 0
-            ? `Distribution finished with ${reached} unique recipient${reached === 1 ? '' : 's'}; no further eligible recipients are available.`
-            : 'No eligible recipients are available for this campaign.',
+        outcome: 'published',
+        reason: `Distribution finished with ${reached} unique recipient${reached === 1 ? '' : 's'}.`,
         summary,
       });
     }
