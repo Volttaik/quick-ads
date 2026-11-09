@@ -36,10 +36,15 @@ async function handle(request: NextRequest) {
   }
 
   const result = await runBatchWorker({ callbackUrl: callbackUrl(request) });
-  if (result.more) {
-    scheduleNextWorkerRun({ nextBatchAt: result.nextBatchAt });
-  }
-  return json({ worker: result });
+  // `chain` is reported so a drained queue (or a refused successor) is visible
+  // in the worker response instead of stalling silently.
+  const chain = result.more
+    ? scheduleNextWorkerRun({
+        nextBatchAt: result.nextBatchAt,
+        origin: request.nextUrl.origin,
+      })
+    : { scheduled: false, delayMs: 0, reason: 'no_work' };
+  return json({ worker: result, chain });
 }
 
 export async function GET(request: NextRequest) {
