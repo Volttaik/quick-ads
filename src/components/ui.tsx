@@ -37,11 +37,21 @@ const statusColor: Record<AdStatus, 'success' | 'warning' | 'primary' | 'default
   draft: 'default', awaiting_payment: 'warning', pending: 'primary', processing: 'warning',
   published: 'success', failed: 'danger', cancelled: 'default',
 };
+/** Plain-language labels: a paid campaign is never "pending" to the customer. */
+const statusLabel: Record<AdStatus, string> = {
+  draft: 'Draft',
+  awaiting_payment: 'Awaiting payment',
+  pending: 'Queued',
+  processing: 'Delivering',
+  published: 'Published',
+  failed: 'Needs attention',
+  cancelled: 'Cancelled',
+};
 export function StatusChip({ status, paused = false }: { status: AdStatus; paused?: boolean }) {
   if (paused) {
     return <Chip size="sm" variant="flat" color="warning">Paused</Chip>;
   }
-  return <Chip size="sm" variant="flat" color={statusColor[status]} className="capitalize">{status.replace(/_/g, ' ')}</Chip>;
+  return <Chip size="sm" variant="flat" color={statusColor[status]}>{statusLabel[status] || status.replace(/_/g, ' ')}</Chip>;
 }
 
 export function Thumb({ ad, className, fit = 'cover' }: { ad: Ad; className?: string; fit?: 'cover' | 'contain' }) {

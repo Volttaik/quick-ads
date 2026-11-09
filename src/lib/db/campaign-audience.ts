@@ -191,6 +191,11 @@ async function networkCandidates(campaign: CampaignRef, limit: number, settings:
       WHERE ${consentClause}
         AND ${approvalClause}
         AND c.dnd_status <> 'registered'
+        -- Deliverable Nigerian mobile only (234 + 10 digits). A stored foreign
+        -- number can never be delivered by this gateway, so selecting it would
+        -- spend a paid slot on a guaranteed failure.
+        AND c.phone LIKE '234%'
+        AND LENGTH(c.phone) = 13
         AND NOT EXISTS (SELECT 1 FROM sms_suppressions s WHERE s.phone = c.phone)
         AND NOT EXISTS (
           SELECT 1 FROM campaign_recipients cr
@@ -293,6 +298,8 @@ export async function selectPlannedRecipients(input: {
        LEFT JOIN sms_audience_group_members gm ON gm.contact_id = c.id
        LEFT JOIN sms_audience_groups g ON g.id = gm.group_id
       WHERE cr.submission_id = ?
+        AND cr.phone LIKE '234%'
+        AND LENGTH(cr.phone) = 13
         AND NOT EXISTS (
           SELECT 1 FROM sms_messages mine
            WHERE mine.submission_id = cr.submission_id AND mine.phone = cr.phone

@@ -346,6 +346,8 @@ export async function countEligibleContacts(advertisementId?: string) {
       WHERE ${consentClause}
         AND ${approvalClause}
         AND c.dnd_status <> 'registered'
+        AND c.phone LIKE '234%'
+        AND LENGTH(c.phone) = 13
         AND NOT EXISTS (SELECT 1 FROM sms_suppressions s WHERE s.phone = c.phone)
         AND NOT EXISTS (
           SELECT 1 FROM sms_messages recent

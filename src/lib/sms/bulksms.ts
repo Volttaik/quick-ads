@@ -142,13 +142,14 @@ function asNumber(value: unknown) {
 
 export function classifyDeliveryStatus(value: unknown): SmsProviderStatus {
   const status = String(value ?? '').trim().toLowerCase();
-  // The provider's documented contract: treat delivrd/delivered/success as
-  // delivered, everything else as not delivered.
+  if (!status) return 'pending';
   if (status === 'delivrd' || status === 'delivered' || status === 'success') return 'delivered';
-  if (!status || status === 'pending' || status.includes('awaiting') || status.includes('queue')) {
-    return 'pending';
-  }
-  return 'failed';
+  // Only an explicit failure counts as failed. The previous rule called every
+  // unrecognised status failed, so an intermediate event such as "accepted" or
+  // "sent" turned a healthy message into a visible failure. Anything unknown
+  // now stays pending until the provider sends a final status.
+  if (/undeliv|reject|expir|fail|cancel|blacklist|invalid|blocked/.test(status)) return 'failed';
+  return 'pending';
 }
 
 export async function sendSms(input: SendSmsInput): Promise<SendSmsResult> {

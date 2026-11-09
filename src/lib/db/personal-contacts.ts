@@ -72,6 +72,8 @@ function eligibility(settings: SmsSettings, now = new Date()) {
   const weekCutoff = new Date(now.getTime() - 7 * 86_400_000).toISOString();
   return {
     sql: `pc.consent_confirmed_at IS NOT NULL
+      AND pc.phone LIKE '234%'
+      AND LENGTH(pc.phone) = 13
       AND NOT EXISTS (SELECT 1 FROM sms_suppressions s WHERE s.phone = pc.phone)
       AND NOT EXISTS (
         SELECT 1 FROM sms_contacts c

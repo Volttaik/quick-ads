@@ -319,8 +319,14 @@ async function enqueueRecipients(input: {
   // The purchased quantity is a hard ceiling for the whole campaign: messages
   // already queued plus this batch can never exceed the package.
   const target = Math.max(0, Number(campaign.target_reach) || 0);
+  // A message the provider refused or that never got accepted does not count
+  // against the purchased quantity: the advertiser paid for delivered reach, so
+  // the campaign replaces that recipient with another number instead of ending
+  // short. Pending and unknown rows still count, because replacing them could
+  // send a second copy.
   const queuedTotal = await one<{ total: number }>(
-    'SELECT COUNT(*) AS total FROM sms_messages WHERE submission_id = ?',
+    `SELECT COUNT(*) AS total FROM sms_messages
+      WHERE submission_id = ? AND status NOT IN ('failed', 'rejected')`,
     [campaign.submission_id],
   );
   const purchasedLeft = target > 0 ? Math.max(0, target - (Number(queuedTotal?.total) || 0)) : slots;
@@ -427,13 +433,18 @@ async function sendQueuedMessage(input: {
       callbackUrl: input.callbackUrl,
     });
     const now = isoNow();
+    // The provider does not always echo a cost. Recording zero would make the
+    // campaign look free and let it spend past its paid budget, so fall back to
+    // the rate card for the pages it actually billed.
+    const costKobo =
+      result.costKobo > 0 ? result.costKobo : result.pages * input.settings.costPerPageKobo;
     await run(
       `UPDATE sms_messages
           SET status = 'submitted', provider_message_id = ?, provider_status = 'submitted',
               pages = ?, cost_kobo = ?, currency = ?, error = '',
               submitted_at = COALESCE(submitted_at, ?), next_attempt_at = NULL, updated_at = ?
         WHERE id = ?`,
-      [result.messageId, result.pages, result.costKobo, result.currency, now, now, message.id],
+      [result.messageId, result.pages, costKobo, result.currency, now, now, message.id],
     );
     return { sent: true };
   } catch (error) {
@@ -744,7 +755,17 @@ export async function runSmsDispatch(
 
     const body = smsBody(campaign, settings.senderId);
     const prepared = prepareSmsText(body);
-    const estimatedCost = prepared.segments.pages * settings.costPerPageKobo;
+    // Budget against the largest page count this campaign has actually been
+    // billed for. Local segmentation can undercount what the provider charges
+    // (the legacy campaigns were quoted one page and billed two), and that gap
+    // is what silently exhausted a paid budget part-way through delivery.
+    const observed = await one<{ pages: number }>(
+      `SELECT COALESCE(MAX(pages), 0) AS pages FROM sms_messages
+        WHERE submission_id = ? AND cost_kobo > 0`,
+      [campaign.submission_id],
+    );
+    const billablePages = Math.max(prepared.segments.pages, Number(observed?.pages) || 0);
+    const estimatedCost = billablePages * settings.costPerPageKobo;
 
     // The advertiser gets the first copy of the campaign — free, and outside the
     // purchased quantity — and the audience is only enqueued once the provider
@@ -985,11 +1006,15 @@ export async function applyDeliveryUpdate(input: {
   );
   if (Number(inserted.rowsAffected) === 0) return { updated: false, duplicate: true };
 
+  // Provider events can arrive late or out of order. A delivered message is
+  // final: a stale failure event must never downgrade it, or the customer sees
+  // a failure for a message that actually reached the phone.
   const result = await run(
     `UPDATE sms_messages
         SET status = ?, provider_status = ?, delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END,
             error = CASE WHEN ? = 'failed' THEN ? ELSE error END, updated_at = ?
-      WHERE provider_message_id = ? AND phone = ?`,
+      WHERE provider_message_id = ? AND phone = ?
+        AND (status <> 'delivered' OR ? = 'delivered')`,
     [
       input.status,
       input.providerStatus.slice(0, 60),
@@ -1000,6 +1025,7 @@ export async function applyDeliveryUpdate(input: {
       now,
       input.providerMessageId,
       input.recipient,
+      input.status,
     ],
   );
   return { updated: Number(result.rowsAffected) > 0, duplicate: false };
