@@ -1028,6 +1028,33 @@ export async function applyDeliveryUpdate(input: {
       input.status,
     ],
   );
+  // A number whose carrier reports a hard failure twice is dead to us: dead,
+  // invalid or permanently blocked. Suppress it so no future campaign spends
+  // another paid slot buying the same failure. One report is not enough,
+  // because a single undeliv can be a transient network problem.
+  if (input.status === 'failed' && /undeliv|reject|invalid|expir/i.test(input.providerStatus)) {
+    const hard = await one<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM sms_messages
+        WHERE phone = ? AND status IN ('failed', 'rejected')
+          AND provider_status IN ('undeliv', 'rejectd', 'invalid', 'expired')`,
+      [input.recipient],
+    );
+    const failures = Number(hard?.total) || 0;
+    if (failures >= 2) {
+      await run(
+        `INSERT OR IGNORE INTO sms_suppressions
+           (phone, reason, source, note, created_at, updated_at)
+         VALUES (?, 'undeliverable', 'provider_report', ?, ?, ?)`,
+        [
+          input.recipient,
+          `Removed after ${failures} failed deliveries ending with ${input.providerStatus}.`,
+          now,
+          now,
+        ],
+      ).catch(() => undefined);
+    }
+  }
+
   return { updated: Number(result.rowsAffected) > 0, duplicate: false };
 }
 
