@@ -7,7 +7,7 @@ import { serializeOrder, verifyPayment } from '@/lib/db/payments';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 /** The verified payment also submits the campaign's first batch. */
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 const schema = z.object({ reference: z.string().trim().min(6).max(120) });
 

@@ -6,7 +6,7 @@ import { paymentsConfigured, verifyWebhookSignature } from '@/lib/payments/payst
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 /** Settlement also submits the campaign's first batch. */
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 /**
  * Paystack webhook. The event is only a trigger: charge.success is verified

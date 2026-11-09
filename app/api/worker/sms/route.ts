@@ -6,7 +6,7 @@ import { scheduleNextWorkerRun } from '@/lib/sms/worker-chain';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 /** A batch of 100 plus the 60-second window fits inside the longer plans. */
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 /**
  * Continuous SMS batch worker.
