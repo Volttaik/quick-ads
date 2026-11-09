@@ -6,7 +6,7 @@ import { scheduleNextWorkerRun } from '@/lib/sms/worker-chain';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 /**
  * Recovery worker. Vercel Cron calls this once per day (see vercel.json) on the
